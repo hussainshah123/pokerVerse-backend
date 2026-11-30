@@ -1,0 +1,416 @@
+// PokerVerse — PostgreSQL system of record (spec §10).
+//
+// STATUS: target schema. The running build keeps this data in memory behind
+// repositories with the same shape (UsersRepository, WalletService,
+// TablesService hand history). Switch each repository to Prisma once a
+// database is provisioned: `docker compose up -d`, then
+// `npx prisma migrate dev --name init`.
+//
+// Money rules: chip amounts are BigInt whole chips, never floats. Ledger rows
+// are immutable; corrections are compensating rows. Idempotency keys are unique.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [citext]
+}
+
+// ------------------------------------------------------------ identity ----
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+model User {
+  id               String     @id @default(uuid()) @db.Uuid
+  email            String?    @unique @db.Citext
+  username         String     @unique @db.VarChar(24)
+  passwordHash     String?    @map("password_hash")
+  isGuest          Boolean    @default(false) @map("is_guest")
+  status           UserStatus @default(ACTIVE)
+  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt        DateTime?  @map("deleted_at") @db.Timestamptz
+
+  profile          UserProfile?
+  settings         UserSettings?
+  identities       ExternalIdentity[]
+  wallets          Wallet[]
+  walletTxs        WalletTransaction[]
+  purchases        Purchase[]
+  subscriptions    Subscription[]
+  seats            TableSeat[]
+  handPlayers      HandPlayer[]
+  sentRequests     FriendRequest[] @relation("FriendRequestFrom")
+  receivedRequests FriendRequest[] @relation("FriendRequestTo")
+  blocks           UserBlock[]     @relation("Blocker")
+  blockedBy        UserBlock[]     @relation("Blocked")
+  reports          UserReport[]    @relation("Reporter")
+
+  @@map("users")
+}
+
+model UserProfile {
+  userId           String    @id @map("user_id") @db.Uuid
+  avatar           String    @db.VarChar(40)
+  level            Int       @default(1)
+  xp               BigInt    @default(0)
+  lastDailyClaimAt DateTime? @map("last_daily_claim_at") @db.Timestamptz
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+model UserSettings {
+  userId        String  @id @map("user_id") @db.Uuid
+  sound         Boolean @default(true)
+  music         Boolean @default(true)
+  haptics       Boolean @default(true)
+  reducedMotion Boolean @default(false) @map("reduced_motion")
+  language      String  @default("en") @db.VarChar(8)
+  user          User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_settings")
+}
+
+model ExternalIdentity {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  provider   String   @db.VarChar(20) // APPLE | GOOGLE
+  subject    String   @db.VarChar(255)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, subject])
+  @@map("external_identities")
+}
+
+// ------------------------------------------------------------ wallet ------
+
+model Wallet {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  currencyCode String   @default("soft_chips") @map("currency_code") @db.VarChar(24)
+  /// CHECK (balance >= 0) is added in the init migration SQL.
+  balance      BigInt   @default(0)
+  version      BigInt   @default(0)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  user         User     @relation(fields: [userId], references: [id])
+  lines        WalletTransactionLine[]
+
+  @@unique([userId, currencyCode])
+  @@map("wallets")
+}
+
+enum WalletTxType {
+  WELCOME_BONUS
+  DAILY_REWARD
+  MISSION_REWARD
+  TABLE_BUY_IN
+  TABLE_CASH_OUT
+  HAND_SETTLEMENT
+  PURCHASE
+  REFUND_REVERSAL
+  ADMIN_ADJUSTMENT
+}
+
+model WalletTransaction {
+  id              String       @id @default(uuid()) @db.Uuid
+  userId          String       @map("user_id") @db.Uuid
+  type            WalletTxType @map("transaction_type")
+  status          String       @default("COMMITTED") @db.VarChar(20)
+  referenceType   String       @map("reference_type") @db.VarChar(40)
+  referenceId     String       @map("reference_id") @db.VarChar(100)
+  idempotencyKey  String       @unique @map("idempotency_key") @db.VarChar(160)
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  user            User         @relation(fields: [userId], references: [id])
+  lines           WalletTransactionLine[]
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([referenceType, referenceId])
+  @@map("wallet_transactions")
+}
+
+model WalletTransactionLine {
+  id            String            @id @default(uuid()) @db.Uuid
+  transactionId String            @map("transaction_id") @db.Uuid
+  walletId      String            @map("wallet_id") @db.Uuid
+  amountDelta   BigInt            @map("amount_delta")
+  balanceAfter  BigInt            @map("balance_after")
+  transaction   WalletTransaction @relation(fields: [transactionId], references: [id])
+  wallet        Wallet            @relation(fields: [walletId], references: [id])
+
+  @@index([walletId])
+  @@map("wallet_transaction_lines")
+}
+
+// ------------------------------------------------------------ game --------
+
+enum TableKind {
+  CASH
+  PRACTICE
+  PRIVATE
+}
+
+model PokerTable {
+  id         String    @id @default(uuid()) @db.Uuid
+  name       String    @db.VarChar(40)
+  kind       TableKind
+  maxSeats   Int       @map("max_seats")
+  smallBlind BigInt    @map("small_blind")
+  bigBlind   BigInt    @map("big_blind")
+  minBuyIn   BigInt    @map("min_buy_in")
+  maxBuyIn   BigInt    @map("max_buy_in")
+  ownerId    String?   @map("owner_id") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  closedAt   DateTime? @map("closed_at") @db.Timestamptz
+  seats      TableSeat[]
+  hands      PokerHand[]
+
+  @@map("poker_tables")
+}
+
+model TableSeat {
+  id       String    @id @default(uuid()) @db.Uuid
+  tableId  String    @map("table_id") @db.Uuid
+  userId   String    @map("user_id") @db.Uuid
+  seat     Int
+  stack    BigInt
+  joinedAt DateTime  @default(now()) @map("joined_at") @db.Timestamptz
+  leftAt   DateTime? @map("left_at") @db.Timestamptz
+  table    PokerTable @relation(fields: [tableId], references: [id])
+  user     User       @relation(fields: [userId], references: [id])
+
+  @@index([tableId, leftAt])
+  @@map("table_seats")
+}
+
+model PokerHand {
+  id            String    @id @db.Uuid
+  tableId       String    @map("table_id") @db.Uuid
+  handNumber    Int       @map("hand_number")
+  dealerSeat    Int       @map("dealer_seat")
+  smallBlind    BigInt    @map("small_blind")
+  bigBlind      BigInt    @map("big_blind")
+  board         String[]
+  /// SHA-256 commitment of the shuffled deck, published at hand start (audit).
+  deckCommitment String?  @map("deck_commitment")
+  startedAt     DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt    DateTime? @map("finished_at") @db.Timestamptz
+  /// Settlement is replay-safe: set exactly once, in the same transaction as the ledger rows.
+  settledAt     DateTime? @map("settled_at") @db.Timestamptz
+  table         PokerTable   @relation(fields: [tableId], references: [id])
+  actions       HandAction[]
+  players       HandPlayer[]
+
+  @@index([tableId, startedAt])
+  @@map("poker_hands")
+}
+
+model HandPlayer {
+  handId    String   @map("hand_id") @db.Uuid
+  seat      Int
+  userId    String   @map("user_id") @db.Uuid
+  startStack BigInt  @map("start_stack")
+  delta     BigInt
+  /// Access-controlled; retention per privacy/anti-fraud policy.
+  holeCards String[] @map("hole_cards")
+  showed    Boolean  @default(false)
+  handName  String?  @map("hand_name") @db.VarChar(24)
+  hand      PokerHand @relation(fields: [handId], references: [id])
+  user      User      @relation(fields: [userId], references: [id])
+
+  @@id([handId, seat])
+  @@index([userId, handId])
+  @@map("hand_results")
+}
+
+model HandAction {
+  id        BigInt   @id @default(autoincrement())
+  handId    String   @map("hand_id") @db.Uuid
+  sequence  Int
+  street    String   @db.VarChar(10)
+  seat      Int
+  action    String   @db.VarChar(12)
+  amount    BigInt
+  timedOut  Boolean  @default(false) @map("timed_out")
+  actionId  String?  @map("action_id") @db.VarChar(64)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  hand      PokerHand @relation(fields: [handId], references: [id])
+
+  @@unique([handId, sequence])
+  @@unique([handId, actionId])
+  @@map("hand_actions")
+}
+
+// ------------------------------------------------------------ purchases ---
+
+enum Store {
+  APPLE
+  GOOGLE
+}
+
+enum PurchaseState {
+  PENDING
+  VERIFIED
+  FULFILLED
+  REJECTED
+  REFUNDED
+  REVOKED
+  EXPIRED
+}
+
+model StoreProduct {
+  id          String  @id @db.VarChar(80) // e.g. chips_bundle_medium
+  kind        String  @db.VarChar(24)     // CONSUMABLE | NON_CONSUMABLE | SUBSCRIPTION
+  chips       BigInt  @default(0)
+  cosmeticId  String? @map("cosmetic_id") @db.VarChar(80)
+  active      Boolean @default(true)
+
+  @@map("store_products")
+}
+
+model Purchase {
+  id                    String        @id @default(uuid()) @db.Uuid
+  userId                String        @map("user_id") @db.Uuid
+  store                 Store
+  productId             String        @map("product_id") @db.VarChar(80)
+  storeTransactionId    String        @map("store_transaction_id") @db.VarChar(200)
+  originalTransactionId String?       @map("original_transaction_id") @db.VarChar(200)
+  environment           String        @db.VarChar(20)
+  state                 PurchaseState @default(PENDING)
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  fulfilledAt           DateTime?     @map("fulfilled_at") @db.Timestamptz
+  user                  User          @relation(fields: [userId], references: [id])
+  events                PurchaseEvent[]
+
+  @@unique([store, storeTransactionId])
+  @@index([userId, createdAt])
+  @@map("purchases")
+}
+
+model PurchaseEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  purchaseId String   @map("purchase_id") @db.Uuid
+  type       String   @db.VarChar(40)
+  payload    Json
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  purchase   Purchase @relation(fields: [purchaseId], references: [id])
+
+  @@map("purchase_events")
+}
+
+model StoreNotificationEvent {
+  id             String    @id @default(uuid()) @db.Uuid
+  store          Store
+  notificationId String    @map("notification_id") @db.VarChar(200)
+  type           String    @db.VarChar(80)
+  payload        Json
+  receivedAt     DateTime  @default(now()) @map("received_at") @db.Timestamptz
+  processedAt    DateTime? @map("processed_at") @db.Timestamptz
+
+  @@unique([store, notificationId])
+  @@map("store_notification_events")
+}
+
+model Subscription {
+  id                    String    @id @default(uuid()) @db.Uuid
+  userId                String    @map("user_id") @db.Uuid
+  store                 Store
+  productId             String    @map("product_id") @db.VarChar(80)
+  originalTransactionId String    @map("original_transaction_id") @db.VarChar(200)
+  status                String    @db.VarChar(20) // ACTIVE | GRACE | BILLING_RETRY | EXPIRED | REVOKED
+  expiresAt             DateTime  @map("expires_at") @db.Timestamptz
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  user                  User      @relation(fields: [userId], references: [id])
+
+  @@unique([store, originalTransactionId])
+  @@index([userId, status])
+  @@map("subscriptions")
+}
+
+// ------------------------------------------------------------ social ------
+
+model FriendRequest {
+  id         String   @id @default(uuid()) @db.Uuid
+  fromUserId String   @map("from_user_id") @db.Uuid
+  toUserId   String   @map("to_user_id") @db.Uuid
+  status     String   @default("PENDING") @db.VarChar(12)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  from       User     @relation("FriendRequestFrom", fields: [fromUserId], references: [id])
+  to         User     @relation("FriendRequestTo", fields: [toUserId], references: [id])
+
+  @@unique([fromUserId, toUserId])
+  @@map("friend_requests")
+}
+
+model UserBlock {
+  blockerId String   @map("blocker_id") @db.Uuid
+  blockedId String   @map("blocked_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  blocker   User     @relation("Blocker", fields: [blockerId], references: [id])
+  blocked   User     @relation("Blocked", fields: [blockedId], references: [id])
+
+  @@id([blockerId, blockedId])
+  @@map("user_blocks")
+}
+
+model ChatMessage {
+  id        String   @id @db.VarChar(64)
+  tableId   String   @map("table_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  text      String   @db.VarChar(200)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([tableId, createdAt])
+  @@map("chat_messages")
+}
+
+model UserReport {
+  id         String   @id @default(uuid()) @db.Uuid
+  reporterId String   @map("reporter_id") @db.Uuid
+  targetId   String   @map("target_id") @db.Uuid
+  reason     String   @db.VarChar(40)
+  details    String?  @db.VarChar(1000)
+  status     String   @default("OPEN") @db.VarChar(12)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  reporter   User     @relation("Reporter", fields: [reporterId], references: [id])
+
+  @@index([status, createdAt])
+  @@map("user_reports")
+}
+
+// ------------------------------------------------------------ operations --
+
+model AdminAuditLog {
+  id        BigInt   @id @default(autoincrement())
+  actorId   String   @map("actor_id") @db.Uuid
+  action    String   @db.VarChar(80)
+  target    String   @db.VarChar(120)
+  reason    String   @db.VarChar(500)
+  before    Json?
+  after     Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([actorId, createdAt])
+  @@map("admin_audit_logs")
+}
+
+model RemoteConfig {
+  key       String   @db.VarChar(80)
+  version   Int
+  value     Json
+  createdBy String   @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  active    Boolean  @default(false)
+
+  @@id([key, version])
+  @@map("remote_configs")
+}
