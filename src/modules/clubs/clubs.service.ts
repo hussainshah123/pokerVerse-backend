@@ -441,6 +441,40 @@ export class ClubsService implements OnModuleInit, OnModuleDestroy {
     return { windowStart, windowEnd, entries: rows.slice(0, limit).map((r, i) => ({ rank: i + 1, ...r })) };
   }
 
+  // -------------------------------------------------------------- admin --
+
+  /** Every club (admin list), biggest first. */
+  adminList(q?: string): (ClubSummary & { ownerId: string })[] {
+    const needle = q?.trim().toLowerCase();
+    return [...this.clubs.values()]
+      .filter((c) => !needle || c.name.toLowerCase().includes(needle) || c.tag.toLowerCase().includes(needle) || c.id === q)
+      .sort((a, b) => b.members.size - a.members.size || a.name.localeCompare(b.name))
+      .map((c) => ({ ...summary(c), ownerId: c.ownerId }));
+  }
+
+  adminDetail(clubId: string): ClubSummary & { ownerId: string; members: { userId: string; role: ClubRole; joinedAt: number; lastChatAt: number | null }[] } {
+    const c = this.get(clubId);
+    return {
+      ...summary(c),
+      ownerId: c.ownerId,
+      members: [...c.members.entries()]
+        .map(([userId, m]) => ({ userId, role: m.role, joinedAt: m.joinedAt, lastChatAt: m.lastChatAt }))
+        .sort((a, b) => RANK[b.role] - RANK[a.role] || a.joinedAt - b.joinedAt),
+    };
+  }
+
+  /** Staff removal of a club (and its chat): no role check. */
+  adminDelete(clubId: string): void {
+    this.dissolve(this.get(clubId));
+  }
+
+  /** Staff removal of a member (owner leaving hands the club on, as usual). */
+  adminRemoveMember(clubId: string, userId: string): void {
+    const c = this.get(clubId);
+    if (!c.members.has(userId)) throw accountError(HttpStatus.NOT_FOUND, 'NOT_A_MEMBER', 'Not a member of this club');
+    this.removeMember(c, userId, 'KICKED');
+  }
+
   // ----------------------------------------------------------- internals --
 
   private get(clubId: string): Club {

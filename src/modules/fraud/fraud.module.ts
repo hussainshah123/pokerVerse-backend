@@ -1,8 +1,8 @@
-import { Controller, Get, Injectable, Module, UseGuards, type CallHandler, type ExecutionContext, type NestInterceptor } from '@nestjs/common';
+import { Get, Injectable, Module, type CallHandler, type ExecutionContext, type NestInterceptor } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
-import { Public } from '@nestjs/authentication';
 import type { Observable } from 'rxjs';
-import { AdminKeyGuard } from '../ops/admin-key.guard.js';
+import { AdminCoreModule } from '../admin/core/admin-core.module.js';
+import { AdminController, RequirePermission } from '../admin/core/admin-auth.guard.js';
 import { TablesModule } from '../tables/tables.module.js';
 import { FraudService } from './fraud.service.js';
 
@@ -22,9 +22,8 @@ export class DeviceIdInterceptor implements NestInterceptor {
   }
 }
 
-@Public()
-@UseGuards(AdminKeyGuard)
-@Controller('admin/fraud')
+@AdminController('fraud')
+@RequirePermission('fraud.read')
 export class FraudAdminController {
   constructor(private readonly fraud: FraudService) {}
 
@@ -35,7 +34,7 @@ export class FraudAdminController {
 }
 
 @Module({
-  imports: [TablesModule],
+  imports: [TablesModule, AdminCoreModule],
   controllers: [FraudAdminController],
   providers: [FraudService, { provide: APP_INTERCEPTOR, useClass: DeviceIdInterceptor }],
   exports: [FraudService],

@@ -76,8 +76,37 @@ Sensitive REST routes use `UserThrottlerGuard`, which keys by user, or by IP whe
 
 `ADMIN_API_KEY`, `METRICS_TOKEN`, `ANALYTICS_SALT`, `ADMOB_ENABLED`, `ADS_REWARD_CHIPS`, `ADS_DAILY_CAP` and `REVENUECAT_VIP_ENTITLEMENT` are described in `.env.example`. Prometheus scrapes `GET /metrics`, which is outside `/v1`.
 
+## Admin API (spec §16)
+
+The operations console (`../zynga-admin`) talks to `/v1/admin/*`. The full route list, with the permission each route needs, is at the top of `src/contracts/admin.contracts.ts`. `npm run contracts:sync` copies that file to `../zynga-admin/lib/admin.contracts.ts`.
+
+**Sign-in.** `POST /v1/admin/auth/login {email, password}` returns an 8-hour HS256 `accessToken` with audience `pokerverse-admin`. Send it as `Authorization: Bearer …`. It is signed with `ADMIN_JWT_SECRET`, or with a key derived from `JWT_SECRET` (HKDF, info `admin`) when that is unset, so player tokens never pass as admin tokens and the reverse is also true. The login is throttled to 10 per minute per IP. Unknown emails, wrong passwords and deactivated admins all get the same 401, and every attempt runs a hash check. A token stops working as soon as its admin changes password, changes role or is deactivated. `GET /v1/admin/auth/me` and `POST /v1/admin/auth/change-password` are also available.
+
+**Bootstrap.** At startup the server creates a `SUPER_ADMIN` from `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PASSWORD` (12 characters or more). If those are unset and `NODE_ENV` is not `production`, it creates `admin@pokerverse.local` / `ChangeMe!2026` instead, flags it `mustChangePassword` and logs a warning. In production with them unset, it creates no account. Admins create other admins with `POST /v1/admin/admins`, which returns a one-time temporary password.
+
+**Break-glass.** `x-admin-key: <ADMIN_API_KEY>` (16 characters or more) still works on every admin route and acts as `SUPER_ADMIN` (actor `break-glass`). Its actions are audited like any other admin's.
+
+**Roles** (`GET /v1/admin/roles` returns the matrix):
+
+| Role | Can |
+| --- | --- |
+| SUPER_ADMIN | everything, including `admins.manage` |
+| OPERATIONS | tables, templates, tournaments, rewards and events, reward grants, content and broadcasts, settings, analytics |
+| SUPPORT | player lookup, force logout, username reset, notes, wallet and billing reads, purchase re-sync, tickets |
+| FINANCE | ledgers, reconciliation, purchases, compensating adjustments (a reason is required). Nobody can edit a balance directly |
+| MODERATOR | suspend, ban and unsuspend, moderation queue and appeals, club moderation, fraud cases, chat violations |
+| ANALYST | dashboard and analytics aggregates only, with no player data. Emails are masked for roles without `players.read` |
+
+A missing permission returns `403 {code: "ADMIN_PERMISSION_DENIED", permission}`.
+
+**Audit.** Every mutating admin action, moderation included, writes one row to the central audit log: actor, role, action, target, reason, a before/after summary, IP and time. Query it with `GET /v1/admin/audit?actor=&action=&target=&cursor=`. `GET /v1/admin/moderation/audit` returns the moderation part of the same log.
+
+**Sections:** dashboard KPIs; players (search, detail, suspend/ban/unsuspend, force logout, username reset, notes); live tables (public state only, never hole cards; close `NOW` voids the hand in progress and returns every stack, `AFTER_HAND` closes the table once the hand settles; kick); table templates (bb = 2×sb, minBuyIn ≥ 20 bb, maxBuyIn ≥ minBuyIn); wallet (ledger, reconciliation, chip debt, idempotent `ADMIN_ADJUSTMENT`); billing; tournaments (create, cancel with refunds); clubs; rewards (editable daily ladder, missions, grants, events); content (news, banners shown at `GET /v1/banners`, broadcasts limited to one every 5 minutes and 10 a day); moderation, including a ring buffer of masked chat; support (reply, status, assign); analytics (D1/D7/D30 retention, engagement, revenue, funnel, platform split); and settings (versions, store URLs, maintenance and flags overriding env until restart, versioned with rollback).
+
+**Signup source.** The app sends `x-platform` (`android`|`ios`) and `x-app-version` on every request. The server records signup platform, method (GUEST/EMAIL/GOOGLE/APPLE; linking a method later only adds to `linkedMethods`) and app version, plus last-login platform, method and version. It also records `lastSeenAt` (at most once a minute) and the UTC days a player was active over the last 90 days. Retention and DAU/WAU/MAU come from those days.
+
 ## Not done yet
 
 - **Data is kept in memory.** Users, wallets, refresh tokens and hand history are lost when the server restarts. The repositories already have the shape that `prisma/schema.prisma` describes. The next step is to move them to Prisma inside transactions, and to add a Redis adapter for Socket.IO and presence.
-- **Not built yet:** the admin portal UI and BullMQ workers. Progression, missions, leaderboards, tournaments and fraud signals are kept in memory like the rest of this build.
+- **Not built yet:** BullMQ workers, and MFA for admin accounts (spec §17.1). Admin accounts, the audit log and runtime settings are in memory too. Progression, missions, leaderboards, tournaments and fraud signals are kept in memory like the rest of this build.
 - **Running more than one server instance** needs Redis and table ownership first. For now, tables live in a single process.

@@ -17,6 +17,6 @@ import { SocialService } from './social.service.js';
   imports: [UsersModule, RealtimeModule],
   controllers: [SocialController, ReportsController],
   providers: [SocialGraph, PrivacyService, PlayerDirectory, SocialService, ReportsService],
-  exports: [PrivacyService, PlayerDirectory, SocialService, ReportsService],
+  exports: [PrivacyService, PlayerDirectory, SocialService, ReportsService, SocialGraph],
 })
 export class SocialModule {}

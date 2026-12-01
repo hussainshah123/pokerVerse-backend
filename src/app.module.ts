@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { AuthenticationModule } from '@nestjs/authentication';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { createObserveModule } from '@nestjs/observe';
+import { AdminModule } from './modules/admin/admin.module.js';
 import { AppConfigModule } from './modules/app-config/app-config.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { ClubsModule } from './modules/clubs/clubs.module.js';
@@ -79,6 +80,7 @@ const config = ConfigModule.forRoot({ isGlobal: true });
     ProfileModule,
     AppConfigModule,
     ModerationModule,
+    AdminModule,
   ],
   controllers: [HealthController],
 })

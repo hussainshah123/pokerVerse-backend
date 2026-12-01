@@ -1,8 +1,10 @@
-import { Body, Controller, Get, HttpCode, Module, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
-import { CurrentUser, Public } from '@nestjs/authentication';
+import { Body, Controller, Get, HttpCode, Module, Param, Patch, Post, Query } from '@nestjs/common';
+import { CurrentUser } from '@nestjs/authentication';
 import { z } from 'zod';
 import { LiveOpsModule } from '../liveops/liveops.module.js';
-import { AdminKeyGuard } from '../ops/admin-key.guard.js';
+import { AdminCoreModule } from '../admin/core/admin-core.module.js';
+import { AdminAuditService } from '../admin/core/admin-audit.service.js';
+import { AdminController, auditActor, CurrentAdmin, RequirePermission, type AdminPrincipal } from '../admin/core/admin-auth.guard.js';
 import { ProgressionModule } from '../progression/progression.module.js';
 import { PurchasesModule } from '../purchases/purchases.module.js';
 import { RewardsModule } from '../rewards/rewards.module.js';
@@ -12,6 +14,7 @@ import { UsersModule } from '../users/users.module.js';
 import type { User } from '../users/users.repository.js';
 import { WalletModule } from '../wallet/wallet.module.js';
 import { LobbyService } from './lobby.service.js';
+import { BannersService } from './banners.service.js';
 import { NewsService } from './news.service.js';
 
 const newsId = z.string().uuid();
@@ -72,27 +75,45 @@ export class NewsController {
   }
 }
 
-@Public()
-@UseGuards(AdminKeyGuard)
-@Controller('admin/news')
+/** GET /v1/banners: live lobby banners (featured events, announcements). */
+@Controller('banners')
+export class BannersController {
+  constructor(private readonly banners: BannersService) {}
+
+  @Get()
+  list() {
+    return { items: this.banners.active() };
+  }
+}
+
+/** Legacy news admin (kept for existing tools); the console uses /v1/admin/content/news. */
+@AdminController('news')
+@RequirePermission('content.manage')
 export class NewsAdminController {
-  constructor(private readonly news: NewsService) {}
+  constructor(
+    private readonly news: NewsService,
+    private readonly audit: AdminAuditService,
+  ) {}
 
   @Post()
-  create(@Body({ schema: createSchema }) body: z.infer<typeof createSchema>) {
-    return this.news.create(body);
+  create(@CurrentAdmin() admin: AdminPrincipal, @Body({ schema: createSchema }) body: z.infer<typeof createSchema>) {
+    const n = this.news.create(body);
+    this.audit.record(auditActor(admin), { action: 'NEWS_CREATE', targetType: 'NEWS', targetId: n.id, after: { title: n.title, category: n.category } });
+    return n;
   }
 
   @Patch(':id')
-  update(@Param('id', { schema: newsId }) id: string, @Body({ schema: updateSchema }) body: z.infer<typeof updateSchema>) {
-    return this.news.update(id, body);
+  update(@CurrentAdmin() admin: AdminPrincipal, @Param('id', { schema: newsId }) id: string, @Body({ schema: updateSchema }) body: z.infer<typeof updateSchema>) {
+    const n = this.news.update(id, body);
+    this.audit.record(auditActor(admin), { action: 'NEWS_UPDATE', targetType: 'NEWS', targetId: id, after: body });
+    return n;
   }
 }
 
 @Module({
-  imports: [TablesModule, WalletModule, PurchasesModule, ProgressionModule, RewardsModule, LiveOpsModule, UsersModule],
-  controllers: [LobbyHomeController, TableDetailsController, NewsController, NewsAdminController],
-  providers: [LobbyService, NewsService],
-  exports: [NewsService],
+  imports: [TablesModule, WalletModule, PurchasesModule, ProgressionModule, RewardsModule, LiveOpsModule, UsersModule, AdminCoreModule],
+  controllers: [LobbyHomeController, TableDetailsController, NewsController, NewsAdminController, BannersController],
+  providers: [LobbyService, NewsService, BannersService],
+  exports: [NewsService, BannersService],
 })
 export class LobbyModule {}

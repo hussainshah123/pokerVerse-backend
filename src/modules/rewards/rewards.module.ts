@@ -27,8 +27,25 @@ export interface DailyStatus {
 
 @Injectable()
 export class RewardsService {
-  /** Streak day paid by each user's last claim (1..7). */
+  /** Streak day paid by each user's last claim (1..ladder length). */
   private readonly streak = new Map<string, number>();
+  /** Runtime ladder (admin-editable); starts as STREAK_LADDER. */
+  private ladderValues: number[] = [...STREAK_LADDER];
+  ladderMeta: { updatedAt: number | null; updatedBy: string | null } = { updatedAt: null, updatedBy: null };
+
+  ladder(): number[] {
+    return [...this.ladderValues];
+  }
+
+  /** Admin: replace the ladder (3–14 positive integers). Streaks past the new end wrap to day 1. */
+  setLadder(values: number[], by: string, at = Date.now()): number[] {
+    if (values.length < 3 || values.length > 14 || values.some((v) => !Number.isSafeInteger(v) || v < 1 || v > 1_000_000)) {
+      throw new BadRequestException('Ladder must have 3–14 amounts between 1 and 1,000,000');
+    }
+    this.ladderValues = [...values];
+    this.ladderMeta = { updatedAt: at, updatedBy: by };
+    return this.ladder();
+  }
   /** Every successful daily claim (progression grants XP for it). */
   readonly claims = new Subject<{ userId: string; streakDay: number; amount: number }>();
 
@@ -41,7 +58,7 @@ export class RewardsService {
     const last = user.lastDailyClaimAt?.getTime();
     const day = this.streak.get(user.id) ?? 0;
     if (!last || !day || now - last >= STREAK_GRACE_MS) return 1;
-    return (day % STREAK_LADDER.length) + 1;
+    return day >= this.ladderValues.length ? 1 : day + 1;
   }
 
   status(user: User, now = Date.now()): DailyStatus {
@@ -50,10 +67,10 @@ export class RewardsService {
     const streakDay = this.nextDay(user, now);
     return {
       available: !nextAt || nextAt <= now,
-      amount: STREAK_LADDER[streakDay - 1],
+      amount: this.ladderValues[Math.min(streakDay, this.ladderValues.length) - 1],
       nextAt: nextAt && nextAt > now ? nextAt : null,
       streakDay,
-      ladder: [...STREAK_LADDER],
+      ladder: this.ladder(),
       resetsAt: last !== null && streakDay > 1 ? last + STREAK_GRACE_MS : null,
     };
   }
@@ -62,7 +79,7 @@ export class RewardsService {
     const fresh = this.users.findById(user.id)!;
     if (!this.status(fresh, now).available) throw new BadRequestException('Daily reward already claimed');
     const streakDay = this.nextDay(fresh, now);
-    const amount = STREAK_LADDER[streakDay - 1];
+    const amount = this.ladderValues[Math.min(streakDay, this.ladderValues.length) - 1];
     // One claim per cooldown window, even if two requests race.
     const window = Math.floor(now / DAILY_COOLDOWN_MS);
     const { duplicate } = this.wallet.apply({
@@ -80,8 +97,8 @@ export class RewardsService {
       amount,
       balance: this.wallet.getBalance(user.id).balance,
       streakDay,
-      ladder: [...STREAK_LADDER],
-      nextAmount: STREAK_LADDER[streakDay % STREAK_LADDER.length],
+      ladder: this.ladder(),
+      nextAmount: this.ladderValues[streakDay % this.ladderValues.length],
       nextAt: now + DAILY_COOLDOWN_MS,
     };
   }

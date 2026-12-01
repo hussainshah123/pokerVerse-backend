@@ -61,7 +61,8 @@ export class AdminAuthService implements OnModuleInit {
       password = DEV_BOOTSTRAP_PASSWORD;
       mustChange = true;
     } else if (password.length < 12) {
-      throw new Error('ADMIN_BOOTSTRAP_PASSWORD must be at least 12 characters.');
+      this.log.error('ADMIN_BOOTSTRAP_PASSWORD must be at least 12 characters: no bootstrap admin was created.');
+      return null;
     }
     const existing = this.admins.findByEmail(email);
     if (existing) return existing;

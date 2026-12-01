@@ -1,9 +1,10 @@
 import { Body, Controller, Get, HttpCode, Module, Post, Query, UseGuards } from '@nestjs/common';
-import { CurrentUser, Public } from '@nestjs/authentication';
+import { CurrentUser } from '@nestjs/authentication';
 import { Throttle } from '@nestjs/throttler';
 import { z } from 'zod';
 import { CLIENT_ANALYTICS_EVENTS } from '../../contracts/progression.contracts.js';
-import { AdminKeyGuard } from '../ops/admin-key.guard.js';
+import { AdminCoreModule } from '../admin/core/admin-core.module.js';
+import { AdminController, RequirePermission } from '../admin/core/admin-auth.guard.js';
 import { UserThrottlerGuard } from '../ops/user-throttler.guard.js';
 import { TablesModule } from '../tables/tables.module.js';
 import type { User } from '../users/users.repository.js';
@@ -38,9 +39,8 @@ export class AnalyticsController {
   }
 }
 
-@Public()
-@UseGuards(AdminKeyGuard)
-@Controller('admin/analytics')
+@AdminController('analytics')
+@RequirePermission('analytics.read')
 export class AnalyticsAdminController {
   constructor(private readonly analytics: AnalyticsService) {}
 
@@ -51,7 +51,7 @@ export class AnalyticsAdminController {
 }
 
 @Module({
-  imports: [TablesModule, WalletModule],
+  imports: [TablesModule, WalletModule, AdminCoreModule],
   controllers: [AnalyticsController, AnalyticsAdminController],
   providers: [AnalyticsService],
   exports: [AnalyticsService],

@@ -281,7 +281,27 @@ export class PurchasesService implements OnModuleInit {
     };
   }
 
-  refundsOf(userId: string): RefundRecord[] {
+  // ------------------------------------------------------------ admin --
+
+  /** Every fulfilled chip purchase across users, newest first. */
+  allPurchases(): (ReturnType<PurchasesService['history']>[number] & { userId: string })[] {
+    const out: (ReturnType<PurchasesService['history']>[number] & { userId: string })[] = [];
+    for (const userId of this.granted.keys()) for (const h of this.history(userId)) out.push({ ...h, userId });
+    return out.sort((a, b) => b.purchasedAt - a.purchasedAt);
+  }
+
+  /** Users with VIP state or a RevenueCat snapshot (subscription review). */
+  subscriberIds(): string[] {
+    return [...new Set([...this.vip.keys(), ...this.snapshots.keys()])];
+  }
+
+  activeVipCount(now = Date.now()): number {
+    let n = 0;
+    for (const v of this.vip.values()) if (v.active && (v.expiresAt === null || v.expiresAt > now)) n++;
+    return n;
+  }
+
+    refundsOf(userId: string): RefundRecord[] {
     return this.refundLog.filter((r) => r.userId === userId);
   }
 

@@ -36,6 +36,10 @@ export interface TableConfig {
   waitForHost?: boolean;
   /** Tournament ante per player. */
   ante?: number;
+  /** Cash tables from an admin template: per-table turn timer. */
+  turnSeconds?: number;
+  /** Admin table template this table was opened from. */
+  templateId?: string;
 }
 
 /** Extra public fields for a seated human (cosmetics, level, VIP). */
@@ -347,6 +351,20 @@ export class Table {
     return seat;
   }
 
+  /** Chips humans hold in their seats between hands (what a close would cash out now; mid-hand: the stacks they started it with). */
+  humanSeatStacks(): number {
+    return this.seats.reduce((sum, s) => sum + (s && !s.isBot ? s.stack : 0), 0);
+  }
+
+  /** Chips of humans at this table right now, including what they committed to the live pot. */
+  humanChipsInPlay(): number {
+    return this.publicState().players.filter((p) => !p.isBot).reduce((sum, p) => sum + p.stack + p.totalCommitted, 0);
+  }
+
+  get currentHandNumber(): number {
+    return this.handNumber;
+  }
+
   handInProgress(): boolean {
     return this.handLive();
   }
@@ -582,7 +600,7 @@ export class Table {
   }
 
   private turnMs(): number {
-    return this.turnMsOverride ?? this.timings.turnMs;
+    return this.turnMsOverride ?? (this.config.turnSeconds ? this.config.turnSeconds * 1000 : this.timings.turnMs);
   }
 
   // ------------------------------------------------------------ private room --

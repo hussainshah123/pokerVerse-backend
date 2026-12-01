@@ -10,7 +10,7 @@ export interface Maintenance {
   until: number | null;
 }
 
-interface PlatformConfig {
+export interface PlatformConfig {
   minSupportedVersion: string;
   latestVersion: string;
   storeUrl: string;
@@ -88,11 +88,31 @@ export function isMaintenanceActive(now = Date.now()): boolean {
   return currentMaintenance(now).active;
 }
 
+/** Admin runtime overrides of versions, store URLs and flags (until restart); `null` fields = env. */
+export interface RuntimeOverrides {
+  platforms: Partial<Record<Platform, Partial<PlatformConfig>>>;
+  featureFlags: Record<string, boolean>;
+}
+
+let runtime: RuntimeOverrides = { platforms: {}, featureFlags: {} };
+
+export function effectivePlatform(platform: Platform): PlatformConfig {
+  const base = platformFromEnv(platform);
+  const o = runtime.platforms[platform] ?? {};
+  const merged = { ...base, ...Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) } as PlatformConfig;
+  if (compareVersions(merged.latestVersion, merged.minSupportedVersion) < 0) merged.latestVersion = merged.minSupportedVersion;
+  return merged;
+}
+
+export function effectiveFeatureFlags(): Record<string, boolean> {
+  return { ...featureFlagsFromEnv(), ...runtime.featureFlags };
+}
+
 /** App version gate, maintenance window and feature flags (spec §16 remote configuration). */
 @Injectable()
 export class AppConfigService {
   config(platform: Platform, clientVersion?: string, now = Date.now()): AppConfigResponse {
-    const p = platformFromEnv(platform);
+    const p = effectivePlatform(platform);
     const known = clientVersion && isValidVersion(clientVersion) ? clientVersion : null;
     return {
       platform,
@@ -100,7 +120,7 @@ export class AppConfigService {
       updateRequired: known ? compareVersions(known, p.minSupportedVersion) < 0 : false,
       updateRecommended: known ? compareVersions(known, p.latestVersion) < 0 : false,
       maintenance: currentMaintenance(now),
-      featureFlags: featureFlagsFromEnv(),
+      featureFlags: effectiveFeatureFlags(),
       serverTime: now,
     };
   }
@@ -112,5 +132,27 @@ export class AppConfigService {
   /** Switch maintenance at runtime (`null` returns to the env value). */
   setMaintenance(value: Maintenance | null): void {
     override = value ? { ...value } : null;
+  }
+
+  /** The raw maintenance override, `null` when env applies. */
+  maintenanceOverride(): Maintenance | null {
+    return override ? { ...override } : null;
+  }
+
+  runtimeOverrides(): RuntimeOverrides {
+    return { platforms: structuredClone(runtime.platforms), featureFlags: { ...runtime.featureFlags } };
+  }
+
+  /** Replace the runtime overrides (admin settings); `null` = env only. */
+  setRuntimeOverrides(value: RuntimeOverrides | null): void {
+    runtime = value ? { platforms: structuredClone(value.platforms), featureFlags: { ...value.featureFlags } } : { platforms: {}, featureFlags: {} };
+  }
+
+  platform(platform: Platform): PlatformConfig {
+    return effectivePlatform(platform);
+  }
+
+  featureFlags(): Record<string, boolean> {
+    return effectiveFeatureFlags();
   }
 }

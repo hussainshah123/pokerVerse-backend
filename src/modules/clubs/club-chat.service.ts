@@ -127,6 +127,36 @@ export class ClubChatService implements OnModuleInit, OnModuleDestroy {
     this.broadcast<ClubMessageDeletedEventPayload>(clubId, AccountServerEvents.ClubMessageDeleted, { clubId, messageId: m.id, seq: m.seq });
   }
 
+  /** Staff view: latest messages (deleted ones blanked) and the pin. */
+  adminRecent(clubId: string, limit = 50): { pinnedId: string | null; messages: { id: string; seq: number; kind: 'TEXT' | 'SYSTEM'; fromId: string | null; text: string; deleted: boolean; createdAt: number }[] } {
+    const ch = this.channel(clubId);
+    return {
+      pinnedId: ch.pinnedId,
+      messages: ch.messages.slice(-limit).map((m) => ({ id: m.id, seq: m.seq, kind: m.kind, fromId: m.fromId, text: m.kind === 'SYSTEM' ? this.view(clubId, m).text : m.text, deleted: m.deleted, createdAt: m.createdAt })),
+    };
+  }
+
+  /** Staff delete of any text message. Returns false when it was already deleted. */
+  adminDeleteMessage(clubId: string, messageId: string): boolean {
+    const ch = this.channel(clubId);
+    const m = ch.messages.find((x) => x.id === messageId);
+    if (!m || m.kind !== 'TEXT') throw notFound();
+    if (m.deleted) return false;
+    m.deleted = true;
+    m.text = '';
+    if (ch.pinnedId === m.id) this.setPinned(ch, null);
+    this.broadcast<ClubMessageDeletedEventPayload>(clubId, AccountServerEvents.ClubMessageDeleted, { clubId, messageId: m.id, seq: m.seq });
+    return true;
+  }
+
+  /** Staff unpin. Returns the id that was pinned. */
+  adminClearPin(clubId: string): string | null {
+    const ch = this.channel(clubId);
+    const was = ch.pinnedId;
+    if (was) this.setPinned(ch, null);
+    return was;
+  }
+
   /** ADMIN+: pin a text message as the announcement, or `null` to unpin. */
   pin(user: User, clubId: string, messageId: string | null): ClubChatMessageView | null {
     const role = this.clubs.roleOf(clubId, user.id);

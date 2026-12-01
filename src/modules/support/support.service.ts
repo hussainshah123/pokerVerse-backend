@@ -18,7 +18,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 interface Ticket extends SupportTicketView {
   userId: string;
   requestKey: string | null;
+  /** Admin id handling it. */
+  assignedTo: string | null;
 }
+
+export type AdminTicket = SupportTicketView & { userId: string; assignedTo: string | null };
 
 export interface BugReport extends BugReportReceipt {
   userId: string;
@@ -58,6 +62,7 @@ export class SupportService implements OnModuleInit, OnModuleDestroy {
       ticketId: randomUUID(),
       userId: user.id,
       requestKey,
+      assignedTo: null,
       category: input.category,
       subject: input.subject,
       status: 'OPEN',
@@ -100,6 +105,39 @@ export class SupportService implements OnModuleInit, OnModuleDestroy {
       .filter((t) => !status || t.status === status)
       .sort((a, b) => a.createdAt - b.createdAt)
       .map((t) => ({ ...view(t), userId: t.userId }));
+  }
+
+  // -------------------------------------------------------------- admin --
+
+  adminTicket(ticketId: string): AdminTicket | null {
+    const t = this.tickets.get(ticketId);
+    return t ? { ...view(t), userId: t.userId, assignedTo: t.assignedTo } : null;
+  }
+
+  /** All tickets, newest activity first. */
+  adminTickets(): AdminTicket[] {
+    return [...this.tickets.values()].sort((a, b) => b.updatedAt - a.updatedAt).map((t) => ({ ...view(t), userId: t.userId, assignedTo: t.assignedTo }));
+  }
+
+  setStatus(ticketId: string, status: TicketStatus): AdminTicket | null {
+    const t = this.tickets.get(ticketId);
+    if (!t) return null;
+    t.status = status;
+    t.updatedAt = this.now();
+    return this.adminTicket(ticketId);
+  }
+
+  assign(ticketId: string, adminId: string | null): AdminTicket | null {
+    const t = this.tickets.get(ticketId);
+    if (!t) return null;
+    t.assignedTo = adminId;
+    return this.adminTicket(ticketId);
+  }
+
+  openTicketCount(): number {
+    let n = 0;
+    for (const t of this.tickets.values()) if (t.status === 'OPEN') n++;
+    return n;
   }
 
   createBug(user: User, input: CreateBugReportRequest): BugReportReceipt {

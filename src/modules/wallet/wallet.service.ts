@@ -58,6 +58,8 @@ interface WalletTx {
   createdAt: number;
 }
 
+export type AdminLedgerRow = WalletTransactionView & { userId: string };
+
 export class InsufficientFundsError extends BadRequestException {
   constructor() {
     super({ statusCode: 400, error: 'Bad Request', code: 'INSUFFICIENT_CHIPS', message: 'Insufficient chips' });
@@ -265,6 +267,43 @@ export class WalletService {
       lifetimeRewardChips: rewards,
       last30Days: { in: inflow, out: outflow },
     };
+  }
+
+  // ------------------------------------------------------------ admin --
+
+  /** Ledger rows across all users, newest first (admin feed, filters applied before paging). */
+  feed(filter: { userId?: string; types?: readonly WalletTxType[] | null; from?: number; to?: number; minAbsAmount?: number } = {}): AdminLedgerRow[] {
+    const out: AdminLedgerRow[] = [];
+    for (let i = this.txs.length - 1; i >= 0; i--) {
+      const t = this.txs[i];
+      if (filter.userId && t.userId !== filter.userId) continue;
+      if (filter.types && !filter.types.includes(t.type)) continue;
+      if (filter.from !== undefined && t.createdAt < filter.from) continue;
+      if (filter.to !== undefined && t.createdAt > filter.to) continue;
+      if (filter.minAbsAmount !== undefined && Math.abs(t.amount) < filter.minAbsAmount) continue;
+      out.push({ userId: t.userId, ...this.view(t) });
+    }
+    return out;
+  }
+
+  /** The row applied under this idempotency key, if any. */
+  byIdempotencyKey(key: string): AdminLedgerRow | null {
+    const t = this.byKey.get(key);
+    return t ? { userId: t.userId, ...this.view(t) } : null;
+  }
+
+  totals(): { wallets: number; transactions: number; totalBalance: number; ledgerSum: number; totalDebt: number } {
+    let totalBalance = 0;
+    for (const w of this.wallets.values()) totalBalance += w.balance;
+    let ledgerSum = 0;
+    for (const t of this.txs) ledgerSum += t.amount;
+    let totalDebt = 0;
+    for (const d of this.debt.values()) totalDebt += d;
+    return { wallets: this.wallets.size, transactions: this.txs.length, totalBalance, ledgerSum, totalDebt };
+  }
+
+  debts(): { userId: string; debt: number; balance: number }[] {
+    return [...this.debt.entries()].map(([userId, debt]) => ({ userId, debt, balance: this.getBalance(userId).balance })).sort((a, b) => b.debt - a.debt);
   }
 
   /** Ledger replay must equal the stored balance for every wallet. */

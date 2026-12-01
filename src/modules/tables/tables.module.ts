@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, Module, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { TableTemplatesService } from './table-templates.service.js';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { CurrentUser } from '@nestjs/authentication';
 import { z } from 'zod';
@@ -174,7 +175,7 @@ export class LobbyController {
 @Module({
   imports: [WalletModule, RewardsModule, SocialModule, RealtimeModule, UsersModule],
   controllers: [TablesController, InviteLinksController, AffordabilityController, LobbyController],
-  providers: [TablesService, PresenceService, InvitesService, GameGateway, TablesIntegration],
-  exports: [TablesService, PresenceService],
+  providers: [TablesService, TableTemplatesService, PresenceService, InvitesService, GameGateway, TablesIntegration],
+  exports: [TablesService, TableTemplatesService, PresenceService],
 })
 export class TablesModule {}

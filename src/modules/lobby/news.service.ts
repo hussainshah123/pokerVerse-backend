@@ -109,6 +109,23 @@ export class NewsService {
     return n;
   }
 
+  /** Admin: everything, scheduled and expired included, newest first. */
+  listAll(): StoredNews[] {
+    return this.items.slice().sort((a, b) => b.publishedAt - a.publishedAt);
+  }
+
+  find(id: string): StoredNews | null {
+    return this.items.find((x) => x.id === id) ?? null;
+  }
+
+  remove(id: string): StoredNews {
+    const i = this.items.findIndex((x) => x.id === id);
+    if (i === -1) throw new NotFoundException('Announcement not found');
+    const [n] = this.items.splice(i, 1);
+    for (const r of this.reads.values()) r.delete(id);
+    return n;
+  }
+
   /** news:new to everyone online. */
   private announce(n: StoredNews): void {
     for (const userId of this.presence.onlineUserIds()) this.tables.notifyUser(userId, ExtraServerEvents.NewsNew, { item: { ...n, read: false } });

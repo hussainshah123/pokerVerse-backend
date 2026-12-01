@@ -19,7 +19,7 @@
  *
  * ── Routes (all under /v1) ─────────────────────── method path → permission ─
  * Auth / admins / audit
- *   POST   /admin/auth/login                              public (throttled 5/min) → AdminLoginResponse
+ *   POST   /admin/auth/login                              public (throttled 10/min/IP) → AdminLoginResponse
  *   GET    /admin/auth/me                                 any admin → AdminIdentity
  *   POST   /admin/auth/change-password                    any admin → 204
  *   GET    /admin/roles                                   any admin → RoleMatrixResponse
@@ -618,7 +618,8 @@ export interface TableTemplateView {
   bigBlind: number;
   minBuyIn: number;
   maxBuyIn: number;
-  turnSeconds: number;
+  /** null = server default (TURN_SECONDS env). */
+  turnSeconds: number | null;
   enabled: boolean;
   /** Keep one table of this template open in the lobby (opened at startup / when enabled). */
   seeded: boolean;
@@ -639,7 +640,7 @@ export interface CreateTableTemplateRequest {
   bigBlind: number;
   minBuyIn: number;
   maxBuyIn: number;
-  turnSeconds?: number;
+  turnSeconds?: number | null;
   seeded?: boolean;
   enabled?: boolean;
   reason?: string;

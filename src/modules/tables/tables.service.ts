@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
@@ -20,6 +21,7 @@ import type { User } from '../users/users.repository.js';
 import { WalletService } from '../wallet/wallet.service.js';
 import { NotEnoughChipsException } from './insufficient-chips.js';
 import { stakeBand, STAKE_BANDS, templateConfig } from './stakes.js';
+import { TableTemplatesService } from './table-templates.service.js';
 import {
   DEFAULT_TIMINGS,
   Table,
@@ -55,13 +57,6 @@ export interface FinishedHand {
 
 export type HandListener = (hand: FinishedHand) => void;
 
-const SEED_TABLES: Omit<TableConfig, 'id'>[] = [
-  { name: 'Emerald Lounge', kind: 'CASH', maxSeats: 6, smallBlind: 50, bigBlind: 100, minBuyIn: 2_000, maxBuyIn: 10_000 },
-  { name: 'Ivory Room', kind: 'CASH', maxSeats: 6, smallBlind: 25, bigBlind: 50, minBuyIn: 1_000, maxBuyIn: 5_000 },
-  { name: 'Gold Reserve', kind: 'CASH', maxSeats: 6, smallBlind: 250, bigBlind: 500, minBuyIn: 10_000, maxBuyIn: 50_000 },
-  { name: 'Teal Heads-Up', kind: 'CASH', maxSeats: 2, smallBlind: 100, bigBlind: 200, minBuyIn: 4_000, maxBuyIn: 20_000 },
-  { name: 'Midnight Full Ring', kind: 'CASH', maxSeats: 9, smallBlind: 10, bigBlind: 20, minBuyIn: 400, maxBuyIn: 2_000 },
-];
 
 const MAX_HISTORY_PER_USER = 50;
 const MAX_REPLAYS = 5_000;
@@ -113,10 +108,19 @@ export class TablesService implements OnModuleInit, OnModuleDestroy {
     turnMs: (Number(process.env.TURN_SECONDS) || DEFAULT_TIMINGS.turnMs / 1000) * 1000,
   };
 
-  constructor(private readonly wallet: WalletService) {}
+  readonly templates: TableTemplatesService;
+  /** Tables an admin asked to close once the current hand settles. */
+  private readonly closing = new Set<string>();
+
+  constructor(
+    private readonly wallet: WalletService,
+    @Optional() templates?: TableTemplatesService,
+  ) {
+    this.templates = templates ?? new TableTemplatesService();
+  }
 
   onModuleInit(): void {
-    for (const t of SEED_TABLES) this.create(t);
+    for (const t of this.templates.list()) if (t.enabled && t.seeded) this.create(this.templates.configOf(t));
     this.sweeper = setInterval(() => this.sweep(), 60_000);
     this.sweeper.unref();
   }
@@ -304,7 +308,7 @@ export class TablesService implements OnModuleInit, OnModuleDestroy {
   /** Cheapest minimum buy-in of any cash table a player could sit at. */
   cheapestBuyIn(): number {
     const mins = [...this.tables.values()].filter((t) => t.config.kind === 'CASH').map((t) => t.config.minBuyIn);
-    mins.push(...SEED_TABLES.filter((t) => t.kind === 'CASH').map((t) => t.minBuyIn));
+    mins.push(...this.templates.list().filter((t) => t.enabled).map((t) => t.minBuyIn));
     return Math.min(...mins);
   }
 
@@ -326,6 +330,43 @@ export class TablesService implements OnModuleInit, OnModuleDestroy {
     for (const g of this.grants.values()) g.delete(userId);
     this.history.delete(userId);
     this.seatPrefs.delete(userId);
+  }
+
+  // -------------------------------------------------------------- admin --
+
+  all(): Table[] {
+    return [...this.tables.values()];
+  }
+
+  isClosing(tableId: string): boolean {
+    return this.closing.has(tableId);
+  }
+
+  /**
+   * Admin close. NOW: the hand in progress is voided (each seat gets back the
+   * stack it started the hand with, the pot is never paid) and everyone is
+   * cashed out. AFTER_HAND: dealing stops; the table closes when the running
+   * hand settles (immediately when none is running).
+   */
+  adminClose(tableId: string, mode: 'AFTER_HAND' | 'NOW'): { closed: boolean; pending: boolean; cashedOut: number } {
+    const t = this.get(tableId);
+    if (mode === 'AFTER_HAND' && t.handInProgress()) {
+      this.closing.add(tableId);
+      t.setPaused(true);
+      return { closed: false, pending: true, cashedOut: 0 };
+    }
+    const before = t.config.kind === 'CASH' || t.config.kind === 'PRIVATE' ? t.humanSeatStacks() : 0;
+    this.remove(tableId);
+    return { closed: true, pending: false, cashedOut: before };
+  }
+
+  /** Admin kick: fold if needed, cash out (now or after the hand). */
+  adminKick(tableId: string, userId: string): ReturnType<Table['leave']> {
+    const t = this.get(tableId);
+    if (t.seatOf(userId) === null) throw new NotFoundException('Player is not seated at this table');
+    const r = t.leave(userId);
+    this.notifyUser(userId, 'table:kicked', { tableId, reason: 'ADMIN' });
+    return r;
   }
 
   /** Close and forget a table (tournament finished). */
@@ -567,6 +608,12 @@ export class TablesService implements OnModuleInit, OnModuleDestroy {
   }
 
   private recordHand(tableId: string, result: HandResult, summary?: HandSummary): void {
+    // Admin "close after this hand": settle first (finishHand updates stacks), then close.
+    if (this.closing.has(tableId)) {
+      setImmediate(() => {
+        if (this.closing.delete(tableId)) this.remove(tableId);
+      });
+    }
     const t = this.tables.get(tableId);
     const rec: HandRecord = { handId: result.handId, tableId, tableName: t?.config.name ?? '', finishedAt: Date.now(), result };
     let fresh = false;

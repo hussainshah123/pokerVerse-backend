@@ -284,6 +284,80 @@ export class TournamentsService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  // -------------------------------------------------------------- admin --
+
+  /** Tournaments an admin created (not the recurring schedule). */
+  private readonly adminCreated = new Set<string>();
+
+  isAdminCreated(id: string): boolean {
+    return this.adminCreated.has(id);
+  }
+
+  allTournaments(): Tournament[] {
+    return [...this.all.values()];
+  }
+
+  /** One-off scheduled tournament from the admin console. */
+  adminCreate(input: {
+    name: string;
+    buyIn: number;
+    startingStack: number;
+    structure: BlindLevel[];
+    startsAt: number;
+    minPlayers: number;
+    maxPlayers: number;
+    guarantee: number;
+    tableSize: 6 | 9;
+    lateRegLevels: number;
+    reEntry: boolean;
+    registrationOpensMinutes: number;
+  }, now = this.clock()): Tournament {
+    const tpl: ScheduledTemplate = {
+      templateId: `admin:${randomUUID()}`,
+      name: input.name,
+      buyIn: input.buyIn,
+      guarantee: input.guarantee,
+      startingStack: input.startingStack,
+      maxPlayers: input.maxPlayers,
+      minPlayers: input.minPlayers,
+      tableSize: input.tableSize,
+      structure: input.structure,
+      lateRegLevels: input.lateRegLevels,
+      reEntry: input.reEntry,
+      registrationOpensMinutes: input.registrationOpensMinutes,
+    };
+    const t = this.createScheduled(tpl, input.startsAt, now);
+    this.adminCreated.add(t.id);
+    return t;
+  }
+
+  /**
+   * Admin cancel in any state but COMPLETED/CANCELLED: tables close (tournament
+   * chips are not wallet chips), every entry fee is refunded, players are told.
+   */
+  adminCancel(id: string, now = this.clock()): Tournament {
+    const t = this.get(id);
+    if (t.status === 'COMPLETED' || t.status === 'CANCELLED') throw new ConflictException({ statusCode: 409, message: 'Tournament already finished', code: 'TOURNAMENT_FINISHED' });
+    for (const tableId of t.tables) {
+      this.byTable.delete(tableId);
+      this.tables.remove(tableId);
+    }
+    t.tables.clear();
+    t.status = 'CANCELLED';
+    t.finishedAt = now;
+    for (const e of t.entrants.values()) {
+      let refunded = 0;
+      if (t.buyIn > 0) {
+        for (let k = 1; k <= Math.max(1, e.entries); k++) {
+          this.wallet.apply({ userId: e.userId, amount: t.buyIn, type: 'TOURNAMENT_REFUND', reference: `tournament:${t.id}`, idempotencyKey: `tournament:${t.id}:refund:${e.userId}:${k}` });
+          refunded += t.buyIn;
+        }
+      }
+      this.tables.notifyUser(e.userId, ExtraServerEvents.TournamentCancelled, { tournamentId: t.id, reason: 'CANCELLED_BY_STAFF', refunded });
+    }
+    return t;
+  }
+
   // ------------------------------------------------------------ queries --
 
   get(id: string): Tournament {

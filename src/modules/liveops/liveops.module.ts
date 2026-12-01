@@ -47,7 +47,33 @@ export function weekendEvent(anyTimeInWeek: number): LiveEvent {
 @Injectable()
 export class LiveOpsService {
   private override: LiveEvent[] | null = null;
+  /** Events created from the admin console (added to the schedule). */
+  private readonly adminEvents: LiveEvent[] = [];
+  /** Built-in event id → forced end time (admin "end now"). */
+  private readonly endedEarly = new Map<string, number>();
   clock: () => number = () => Date.now();
+
+  addEvent(e: LiveEvent): LiveEvent {
+    this.adminEvents.push({ ...e, effects: { ...e.effects } });
+    return e;
+  }
+
+  isAdminEvent(id: string): boolean {
+    return this.adminEvents.some((e) => e.id === id);
+  }
+
+  /** Ends an event now (admin events are shortened, built-in ones overridden). Returns the updated event or null. */
+  endEvent(id: string, now = this.clock()): LiveEvent | null {
+    const own = this.adminEvents.find((e) => e.id === id);
+    if (own) {
+      own.endsAt = Math.max(own.startsAt, Math.min(own.endsAt, now));
+      return { ...own };
+    }
+    const builtIn = this.all(now).find((e) => e.id === id);
+    if (!builtIn) return null;
+    this.endedEarly.set(id, Math.max(builtIn.startsAt, Math.min(builtIn.endsAt, now)));
+    return this.all(now).find((e) => e.id === id) ?? null;
+  }
 
   /** Replace the whole schedule (tests, admin). `null` restores the default. */
   setEvents(events: LiveEvent[] | null): void {
@@ -56,7 +82,10 @@ export class LiveOpsService {
 
   all(now = this.clock()): LiveEvent[] {
     if (this.override) return this.override;
-    return [...STATIC_EVENTS, weekendEvent(now), weekendEvent(now + 7 * DAY)];
+    const base = [...STATIC_EVENTS, weekendEvent(now), weekendEvent(now + 7 * DAY)].map((e) =>
+      this.endedEarly.has(e.id) ? { ...e, endsAt: this.endedEarly.get(e.id)! } : e,
+    );
+    return [...base, ...this.adminEvents.map((e) => ({ ...e }))];
   }
 
   active(now = this.clock()): LiveEvent[] {
