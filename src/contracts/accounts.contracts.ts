@@ -64,7 +64,12 @@ export type AccountErrorCode =
   | 'LAST_SIGN_IN_METHOD'
   | 'IDENTITY_LINKED_ELSEWHERE'
   | 'EXPORT_LIMIT'
-  | 'EXPORT_NOT_FOUND';
+  | 'EXPORT_NOT_FOUND'
+  | 'ACCOUNT_SUSPENDED'
+  | 'APPEAL_TOKEN_INVALID'
+  | 'APPEAL_EXISTS'
+  | 'DELETION_NOT_SCHEDULED'
+  | 'DELETION_ALREADY_SCHEDULED';
 
 // --------------------------------------------------------------- players ---
 
@@ -869,8 +874,8 @@ export interface AccountSummaryResponse {
   createdAt: number;
   sessionsCount: number;
   canDelete: boolean;
-  /** Deletion is immediate today; reserved for a grace period. */
-  pendingDeletion: null;
+  /** Set while the account is in the deletion grace period (see moderation.contracts.ts). */
+  pendingDeletion: { scheduledAt: number; deleteAt: number } | null;
 }
 /** POST /v1/auth/link/google | /v1/auth/link/apple (signed in) -> AccountSummaryResponse. 409 IDENTITY_LINKED_ELSEWHERE. */
 export interface LinkGoogleRequest {

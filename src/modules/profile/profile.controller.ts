@@ -1,9 +1,9 @@
-import { Body, Controller, Delete, Get, Header, HttpCode, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { CurrentUser, Public } from '@nestjs/authentication';
 import { Throttle } from '@nestjs/throttler';
 import { z } from 'zod';
 import { DELETE_ACCOUNT_PHRASE, SUPPORTED_LANGUAGES, type CountriesResponse } from '../../contracts/accounts.contracts.js';
-import { UserThrottlerGuard } from '../../common/user-throttler.guard.js';
+import { sessionIdFromRequest, UserThrottlerGuard } from '../../common/user-throttler.guard.js';
 import { AuthService } from '../auth/auth.service.js';
 import { EmailVerificationService } from '../auth/email-verification.service.js';
 import { COUNTRIES } from '../users/countries.js';
@@ -160,6 +160,25 @@ export class ProfileController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async delete(@CurrentUser() user: User, @Body({ schema: deleteSchema }) body: z.infer<typeof deleteSchema>) {
     await this.profile.deleteAccount(user, body);
+  }
+
+  /** Deletion with a grace period (the app's flow): schedule, check, cancel. */
+  @Post('deletion')
+  @HttpCode(201)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  scheduleDeletion(@CurrentUser() user: User, @Body({ schema: deleteSchema }) body: z.infer<typeof deleteSchema>, @Req() req: { headers: Record<string, unknown> }) {
+    return this.profile.scheduleDeletion(user, body, sessionIdFromRequest(req) ?? undefined);
+  }
+
+  @Get('deletion')
+  deletionStatus(@CurrentUser() user: User) {
+    return { pendingDeletion: this.profile.deletionStatus(user) };
+  }
+
+  @Delete('deletion')
+  @HttpCode(204)
+  cancelDeletion(@CurrentUser() user: User) {
+    this.profile.cancelDeletion(user);
   }
 }
 

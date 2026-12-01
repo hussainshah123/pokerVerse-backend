@@ -7,6 +7,7 @@ import { AppConfigModule } from './modules/app-config/app-config.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { ClubsModule } from './modules/clubs/clubs.module.js';
 import { MessagesModule } from './modules/messages/messages.module.js';
+import { ModerationModule } from './modules/moderation/moderation.module.js';
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { ProfileModule } from './modules/profile/profile.module.js';
 import { SocialModule } from './modules/social/social.module.js';
@@ -77,6 +78,7 @@ const config = ConfigModule.forRoot({ isGlobal: true });
     NotificationsModule,
     ProfileModule,
     AppConfigModule,
+    ModerationModule,
   ],
   controllers: [HealthController],
 })

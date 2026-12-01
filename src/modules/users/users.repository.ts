@@ -127,6 +127,35 @@ export class UsersRepository {
     return { user: this.public(row), passwordHash: row.passwordHash };
   }
 
+  // ----------------------------------------------- moderation (any status) --
+
+  /** Account id holding this email, whatever its status (suspension checks at sign-in). */
+  idByEmail(email: string): string | null {
+    return this.byEmail.get(normalizeEmail(email)!) ?? null;
+  }
+
+  idByIdentity(provider: OAuthProvider, subject: string): string | null {
+    return this.byIdentity.get(`${provider}:${subject}`) ?? null;
+  }
+
+  statusOf(id: string): User['status'] | null {
+    return this.byId.get(id)?.status ?? null;
+  }
+
+  /** Public card of any non-deleted account (moderation views). */
+  findAnyById(id: string): User | null {
+    const row = this.byId.get(id);
+    return row && row.status !== 'DELETED' ? this.public(row) : null;
+  }
+
+  /** ACTIVE <-> SUSPENDED only; deleted accounts stay deleted. */
+  setStatus(id: string, status: 'ACTIVE' | 'SUSPENDED'): boolean {
+    const row = this.byId.get(id);
+    if (!row || row.status === 'DELETED') return false;
+    row.status = status;
+    return true;
+  }
+
   /** For re-entering a password (account deletion). `null` when the account has none. */
   passwordHashOf(id: string): string | null {
     return this.byId.get(id)?.passwordHash ?? null;

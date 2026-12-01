@@ -6,7 +6,7 @@
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
-   "engines": {
+  "engines": {
     "node": "22.x"
   },
   "scripts": {
@@ -23,7 +23,7 @@
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
-    "contracts:sync": "cp src/contracts/game.contracts.ts ../zyng/src/types/contracts.ts && cp src/contracts/accounts.contracts.ts ../zyng/src/types/accounts.contracts.ts && cp src/contracts/progression.contracts.ts ../zyng/src/types/progression.contracts.ts",
+    "contracts:sync": "cp src/contracts/game.contracts.ts ../zyng/src/types/contracts.ts && cp src/contracts/accounts.contracts.ts ../zyng/src/types/accounts.contracts.ts && cp src/contracts/progression.contracts.ts ../zyng/src/types/progression.contracts.ts && cp src/contracts/moderation.contracts.ts ../zyng/src/types/moderation.contracts.ts",
     "db:up": "docker compose up -d",
     "prisma:validate": "prisma validate"
   },

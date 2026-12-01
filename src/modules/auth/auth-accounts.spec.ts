@@ -2,6 +2,7 @@ import { JwksClient, JwtVerifier, PasswordHasher, TokenService, type Authenticat
 import { createSign, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import { Subject } from 'rxjs';
 import type { UserNotifier } from '../realtime/user-notifier.service.js';
+import { SuspensionsService } from '../users/suspensions.service.js';
 import { UsersRepository } from '../users/users.repository.js';
 import { WalletService } from '../wallet/wallet.service.js';
 import { AuthService, WELCOME_BONUS } from './auth.service.js';
@@ -173,7 +174,7 @@ describe('OAuth sign-in (Google / Apple ID tokens)', () => {
     const users = new UsersRepository();
     const wallet = new WalletService();
     const { sessions, tokens } = tokenSetup();
-    const auth = new AuthService(users, wallet, new PasswordHasher({ logN: 10 }), tokens, sessions, new OAuthService(v), fakeNotifier());
+    const auth = new AuthService(users, wallet, new PasswordHasher({ logN: 10 }), tokens, sessions, new OAuthService(v), fakeNotifier(), new SuspensionsService(users));
     return { users, wallet, auth };
   }
 

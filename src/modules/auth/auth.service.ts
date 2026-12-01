@@ -4,6 +4,7 @@ import { randomInt } from 'node:crypto';
 import type { OAuthProvider } from '../../contracts/accounts.contracts.js';
 import type { AuthResponse, MeResponse } from '../../contracts/game.contracts.js';
 import { usernameProblem } from '../users/username-policy.js';
+import { SuspensionsService } from '../users/suspensions.service.js';
 import { UsersRepository, type User } from '../users/users.repository.js';
 import { WalletService } from '../wallet/wallet.service.js';
 import { UserNotifier } from '../realtime/user-notifier.service.js';
@@ -25,6 +26,7 @@ export class AuthService {
     private readonly sessions: SessionsService,
     private readonly oauth: OAuthService,
     private readonly notifier: UserNotifier,
+    private readonly suspensions: SuspensionsService,
   ) {}
 
   async register(email: string, username: string, password: string, device = 'Unknown device'): Promise<AuthResponse> {
@@ -44,6 +46,10 @@ export class AuthService {
   }
 
   async login(email: string, password: string, device = 'Unknown device'): Promise<AuthResponse> {
+    await this.rejectIfSuspended(this.users.idByEmail(email), async (id) => {
+      const hash = this.users.passwordHashOf(id);
+      return !!hash && (await this.passwordHasher.verify(password, hash));
+    });
     const found = this.users.findCredentials(email);
     // Always verify (dummy hash when unknown) so timing does not reveal registered emails.
     const valid = await this.passwordHasher.verify(password, found?.passwordHash);
@@ -66,6 +72,8 @@ export class AuthService {
     device = 'Unknown device',
   ): Promise<AuthResponse> {
     const id = await this.oauth.verify(provider, token, opts.nonce);
+    // The provider already proved the identity: a suspended account gets its notice, not a new account.
+    await this.rejectIfSuspended(this.users.idByIdentity(provider, id.subject) ?? (id.email ? this.users.idByEmail(id.email) : null), async () => true);
     let user = this.users.findByIdentity(provider, id.subject);
     if (!user && id.email) {
       user = this.users.findByEmail(id.email);
@@ -124,6 +132,17 @@ export class AuthService {
     }
     const hash = await this.passwordHasher.hash(password);
     return this.users.linkEmail(user.id, email, hash);
+  }
+
+  /**
+   * Suspended accounts get 403 ACCOUNT_SUSPENDED (with an appeal token) — but
+   * only once `proves(id)` showed the caller owns the account; otherwise the
+   * normal "invalid credentials" path runs, so nothing leaks.
+   */
+  private async rejectIfSuspended(id: string | null, proves: (id: string) => Promise<boolean>): Promise<void> {
+    if (!id || this.users.statusOf(id) !== 'SUSPENDED') return;
+    if (!this.suspensions.active(id)) return; // expired just now: lifted, continue normally
+    if (await proves(id)) this.suspensions.assertNotSuspended(id);
   }
 
   async refresh(refreshToken: string) {

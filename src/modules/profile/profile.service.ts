@@ -1,4 +1,5 @@
-import { BadRequestException, HttpStatus, Injectable } from '@nestjs/common';
+import { BadRequestException, HttpStatus, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { DELETION_GRACE_DAYS, type DeletionScheduleView } from '../../contracts/moderation.contracts.js';
 import { PasswordHasher } from '@nestjs/authentication';
 import {
   DELETE_ACCOUNT_PHRASE,
@@ -46,8 +47,12 @@ const SEARCH_LIMIT = 20;
  * privacy), public profiles and search, account deletion and data export.
  */
 @Injectable()
-export class ProfileService {
+export class ProfileService implements OnModuleInit, OnModuleDestroy {
   now: () => number = Date.now;
+  private readonly deletionLog = new Logger('AccountDeletion');
+  /** userId → scheduled deletion (grace period; logging in and cancelling keeps the account). */
+  private readonly pendingDeletions = new Map<string, DeletionScheduleView>();
+  private deletionSweeper: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly users: UsersRepository,
@@ -107,7 +112,7 @@ export class ProfileService {
       createdAt: user.createdAt.getTime(),
       sessionsCount: this.sessions.list(user.id).length,
       canDelete: true,
-      pendingDeletion: null,
+      pendingDeletion: this.pendingDeletions.get(user.id) ?? null,
     };
   }
 
@@ -184,6 +189,65 @@ export class ProfileService {
    * membership, tickets and bug reports go.
    */
   async deleteAccount(user: User, input: DeleteAccountRequest): Promise<void> {
+    await this.confirmOwner(user, input);
+    await this.deleteNow(user.id);
+  }
+
+  // ------------------------------------------- deletion with grace period --
+
+  onModuleInit(): void {
+    this.deletionSweeper = setInterval(() => this.runDueDeletions(), 10 * 60_000);
+    this.deletionSweeper.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.deletionSweeper) clearInterval(this.deletionSweeper);
+  }
+
+  /**
+   * Schedules deletion after DELETION_GRACE_DAYS. The player stays signed in
+   * and can cancel any time before; after that the account is anonymized
+   * exactly like an immediate delete. Other devices are signed out.
+   */
+  async scheduleDeletion(user: User, input: DeleteAccountRequest, currentSessionId?: string): Promise<DeletionScheduleView> {
+    if (this.pendingDeletions.has(user.id)) {
+      throw accountError(HttpStatus.CONFLICT, 'DELETION_ALREADY_SCHEDULED', 'Account deletion is already scheduled');
+    }
+    await this.confirmOwner(user, input);
+    const now = this.now();
+    const view: DeletionScheduleView = { scheduledAt: now, deleteAt: now + DELETION_GRACE_DAYS * 24 * 3_600_000 };
+    this.pendingDeletions.set(user.id, view);
+    for (const s of this.sessions.list(user.id)) {
+      if (s.id !== currentSessionId) await this.sessions.revokeSession(user.id, s.id).catch(() => undefined);
+    }
+    this.deletionLog.log(`Deletion scheduled for ${user.id} at ${new Date(view.deleteAt).toISOString()}`);
+    return view;
+  }
+
+  deletionStatus(user: User): DeletionScheduleView | null {
+    return this.pendingDeletions.get(user.id) ?? null;
+  }
+
+  cancelDeletion(user: User): void {
+    if (!this.pendingDeletions.delete(user.id)) {
+      throw accountError(HttpStatus.NOT_FOUND, 'DELETION_NOT_SCHEDULED', 'No deletion is scheduled');
+    }
+  }
+
+  /** Runs due deletions (every 10 min; exposed for tests). */
+  async runDueDeletions(): Promise<number> {
+    const now = this.now();
+    let n = 0;
+    for (const [userId, v] of this.pendingDeletions) {
+      if (v.deleteAt > now) continue;
+      this.pendingDeletions.delete(userId);
+      await this.deleteNow(userId);
+      n++;
+    }
+    return n;
+  }
+
+  private async confirmOwner(user: User, input: DeleteAccountRequest): Promise<void> {
     const hash = this.users.passwordHashOf(user.id);
     if (hash) {
       const ok = await this.hasher.verify(input.password ?? '', hash);
@@ -191,9 +255,13 @@ export class ProfileService {
     } else if (input.confirm !== DELETE_ACCOUNT_PHRASE) {
       throw accountError(HttpStatus.BAD_REQUEST, 'CONFIRMATION_REQUIRED', `Type "${DELETE_ACCOUNT_PHRASE}" to confirm`);
     }
-    this.users.anonymize(user.id, new Date(this.now()));
-    await this.auth.logoutAll(user.id);
-    this.notifier.disconnectUser(user.id);
+  }
+
+  private async deleteNow(userId: string): Promise<void> {
+    this.pendingDeletions.delete(userId);
+    this.users.anonymize(userId, new Date(this.now()));
+    await this.auth.logoutAll(userId);
+    this.notifier.disconnectUser(userId);
   }
 
   exportData(user: User): AccountExport {

@@ -136,8 +136,9 @@ describe('Accounts, social, clubs, support (e2e)', () => {
     await http().post('/v1/auth/logout-all').set(bearer(fresh)).expect(204);
     await http().get('/v1/me').set(bearer(fresh)).expect(401);
 
-    const google = await http().post('/v1/auth/oauth/google').send({ idToken: 'x.y.z' }).expect(503);
-    expect(google.body.code).toBe('PROVIDER_NOT_CONFIGURED');
+    // 503 when GOOGLE_CLIENT_IDS is unset, 401 (bad token) when it is configured in .env.
+    const google = await http().post('/v1/auth/oauth/google').send({ idToken: 'x.y.z' });
+    expect(google.status === 503 ? google.body.code : google.status).toBe(google.status === 503 ? 'PROVIDER_NOT_CONFIGURED' : 401);
     await http().post('/v1/auth/oauth/apple').send({ identityToken: 'x.y.z' }).expect(503);
   });
 
@@ -295,7 +296,7 @@ describe('Accounts, social, clubs, support (e2e)', () => {
 
     expect((await http().get('/v1/profile/account').set(bearer(u)).expect(200)).body).toMatchObject({ isGuest: true, linkedProviders: [], sessionsCount: 1, canDelete: true });
     await http().delete('/v1/auth/link/google').set(bearer(u)).expect(200);
-    await http().post('/v1/auth/link/google').set(bearer(u)).send({ idToken: 'a.b.c' }).expect(503);
+    expect([401, 503]).toContain((await http().post('/v1/auth/link/google').set(bearer(u)).send({ idToken: 'a.b.c' })).status);
 
     const req = (await http().post('/v1/profile/export-requests').set(bearer(u)).expect(201)).body;
     expect(req.status).toBe('READY');

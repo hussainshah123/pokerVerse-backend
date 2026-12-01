@@ -19,7 +19,9 @@ export interface PlayerReport {
   /** Reported direct message, with its text as it was when reported. */
   messageId: string | null;
   messageText: string | null;
-  status: 'OPEN' | 'REVIEWED' | 'DISMISSED';
+  /** OPEN → ACTIONED (warned/suspended/banned) or DISMISSED by a moderator. REVIEWED kept for compatibility. */
+  status: 'OPEN' | 'REVIEWED' | 'ACTIONED' | 'DISMISSED';
+  resolvedAt?: number;
   createdAt: number;
 }
 
@@ -82,8 +84,16 @@ export class ReportsService {
 
   setStatus(reportId: string, status: PlayerReport['status']): boolean {
     const r = this.reports.find((x) => x.reportId === reportId);
-    if (r) r.status = status;
+    if (r) {
+      r.status = status;
+      if (status !== 'OPEN') r.resolvedAt = this.now();
+    }
     return !!r;
+  }
+
+  get(reportId: string): PlayerReport | null {
+    const r = this.reports.find((x) => x.reportId === reportId);
+    return r ? { ...r } : null;
   }
 }
 
