@@ -29,8 +29,20 @@ function list(value: string | undefined): string[] {
  * the app's bundle id and a Services ID). A provider without config is `null`
  * and its route answers 503.
  */
+/**
+ * PokerVerse's own Google OAuth client ids (Firebase project zynga-app): the
+ * web client (the ID token audience on Android) and the Android client. They
+ * are public — they ship inside the app — so they're the default when
+ * GOOGLE_CLIENT_IDS isn't set. Set GOOGLE_CLIENT_IDS=disabled to turn Google off.
+ */
+export const DEFAULT_GOOGLE_CLIENT_IDS = [
+  '241116294166-gmhidhdqf4t2mj08ma05djv5a9a4bv50.apps.googleusercontent.com',
+  '241116294166-uhp5cvc3r198cdd0l6q1patj13r107qi.apps.googleusercontent.com',
+];
+
 export function oauthVerifiersFromConfig(config: ConfigService): OAuthVerifiers {
-  const google = list(config.get<string>('GOOGLE_CLIENT_IDS'));
+  const raw = config.get<string>('GOOGLE_CLIENT_IDS');
+  const google = raw?.trim() === 'disabled' ? [] : raw?.trim() ? list(raw) : DEFAULT_GOOGLE_CLIENT_IDS;
   const apple = list(config.get<string>('APPLE_BUNDLE_ID'));
   return {
     google: google.length
