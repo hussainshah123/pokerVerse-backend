@@ -623,6 +623,19 @@ export interface KickPlayerResponse {
 
 // ============================================================ 4 table templates
 
+/**
+ * Table look (same shape as TableDesign in game.contracts). Colours are
+ * `#RRGGBB`. Every field is optional; omitted fields come from the preset
+ * (or the name-based automatic style).
+ */
+export interface TableDesignView {
+  preset?: 'emerald' | 'midnight' | 'gold' | 'ruby' | 'sapphire' | 'teal' | 'royal' | 'onyx';
+  shape?: 'oval' | 'stadium' | 'octagon' | 'hexagon' | 'roundedRect';
+  feltColor?: string;
+  railColor?: string;
+  trim?: 'gold' | 'silver' | 'rose';
+}
+
 export interface TableTemplateView {
   templateId: string;
   name: string;
@@ -636,6 +649,8 @@ export interface TableTemplateView {
   enabled: boolean;
   /** Keep one table of this template open in the lobby (opened at startup / when enabled). */
   seeded: boolean;
+  /** Look shown in the app; null = picked automatically from the name. */
+  design: TableDesignView | null;
   createdAt: number;
   updatedAt: number;
   /** Open tables created from it. */
@@ -656,6 +671,8 @@ export interface CreateTableTemplateRequest {
   turnSeconds?: number | null;
   seeded?: boolean;
   enabled?: boolean;
+  /** null clears it (automatic look). */
+  design?: TableDesignView | null;
   reason?: string;
 }
 export type UpdateTableTemplateRequest = Partial<Omit<CreateTableTemplateRequest, 'reason'>> & { reason?: string };
@@ -803,6 +820,8 @@ export interface AdminTournamentItem {
   finishedAt: number | null;
   tables: number;
   createdByAdmin: boolean;
+  /** Only on the POST /admin/tournaments response: players announced to. */
+  notified?: number;
 }
 
 export interface BlindLevelView {
@@ -844,6 +863,13 @@ export interface CreateTournamentRequest {
   lateRegLevels?: number;
   reEntry?: boolean;
   registrationOpensMinutes?: number;
+  /**
+   * Announce it to every active player (inbox + push, category TOURNAMENTS,
+   * which players can mute in their notification settings). Default true.
+   */
+  notifyPlayers?: boolean;
+  /** Custom announcement text, 3–200 chars. Default: name, start time, buy-in and prize pool. */
+  announcement?: string;
 }
 
 /** POST /admin/tournaments/:id/cancel — 409 when already COMPLETED/CANCELLED. */

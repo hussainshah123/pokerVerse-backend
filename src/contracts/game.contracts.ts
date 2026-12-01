@@ -39,6 +39,26 @@ export type PlayerStatus =
 /** TOURNAMENT: Sit & Go / scheduled tournament table (tournament chips, no wallet buy-in). */
 export type TableKind = 'CASH' | 'PRACTICE' | 'PRIVATE' | 'TOURNAMENT';
 
+/** Table look, set by an admin on a table template. Every field is optional. */
+export const TABLE_SHAPES = ['oval', 'stadium', 'octagon', 'hexagon', 'roundedRect'] as const;
+export type TableShape = (typeof TABLE_SHAPES)[number];
+export const TABLE_STYLE_PRESETS = ['emerald', 'midnight', 'gold', 'ruby', 'sapphire', 'teal', 'royal', 'onyx'] as const;
+export type TableStylePreset = (typeof TABLE_STYLE_PRESETS)[number];
+export const TABLE_TRIMS = ['gold', 'silver', 'rose'] as const;
+export type TableTrim = (typeof TABLE_TRIMS)[number];
+export interface TableDesign {
+  /** Starting palette. If missing, the app picks one from the table name. */
+  preset?: TableStylePreset;
+  /** Overrides the preset's shape. */
+  shape?: TableShape;
+  /** Main felt colour `#RRGGBB`. The app builds the gradient from it. */
+  feltColor?: string;
+  /** Wooden rail colour `#RRGGBB`. */
+  railColor?: string;
+  /** Metal of the trim ring. */
+  trim?: TableTrim;
+}
+
 export interface PublicPlayerState {
   seat: number;
   userId: string;
@@ -99,6 +119,8 @@ export interface PokerTableState {
   /** Private rooms: no hand is dealt until the host presses Start. */
   waitingForHost?: boolean;
   hostUserId?: string;
+  /** Admin-chosen look. If missing, the app picks a style from the name. */
+  design?: TableDesign;
 }
 
 export interface LegalActions {
@@ -389,6 +411,8 @@ export interface TableSummary {
   hostUserId?: string;
   waitingForHost?: boolean;
   roomCode?: string;
+  /** Admin-chosen look (see PokerTableState.design). */
+  design?: TableDesign;
 }
 
 export interface LobbyResponse {

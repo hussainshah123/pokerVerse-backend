@@ -152,6 +152,18 @@ describe('Admin API (e2e): login → RBAC → player source → suspend → audi
     await g(`/tables/${opened.tableId}`, 404);
     expect((await http().patch(`/v1/admin/table-templates/${tpl.templateId}`).set(key).send({ enabled: false }).expect(200)).body.enabled).toBe(false);
 
+    // Table design: validated, stored on the template, sent to players with the table.
+    await p('/table-templates', { name: 'Bad Colour', maxSeats: 6, smallBlind: 5, bigBlind: 10, minBuyIn: 200, maxBuyIn: 1000, design: { feltColor: 'red' } }, 400);
+    await p('/table-templates', { name: 'Bad Shape', maxSeats: 6, smallBlind: 5, bigBlind: 10, minBuyIn: 200, maxBuyIn: 1000, design: { shape: 'triangle' } }, 400);
+    const design = { preset: 'royal', shape: 'hexagon', feltColor: '#1E90FF', railColor: '#3B1F12', trim: 'silver' };
+    const designed = (await p('/table-templates', { name: 'Blue Hex Room', maxSeats: 6, smallBlind: 5, bigBlind: 10, minBuyIn: 200, maxBuyIn: 1000, seeded: true, design }, 201)).body;
+    expect(designed.design).toEqual(design);
+    const viewer = (await http().post('/v1/auth/guest').send({}).expect(201)).body as AuthResponse;
+    const lobbyTables = (await http().get('/v1/tables').set(bearer(viewer.accessToken)).expect(200)).body as { tableId: string; name: string; design?: unknown }[];
+    expect(lobbyTables.find((x) => x.name === 'Blue Hex Room')?.design).toEqual(design);
+    const cleared = (await http().patch(`/v1/admin/table-templates/${designed.templateId}`).set(key).send({ design: null }).expect(200)).body;
+    expect(cleared.design).toBeNull();
+
     // Wallet: adjustment 201, replay 200, mismatch 409; ledger + reconciliation.
     const adj = { userId: uid, amount: 1234, reason: 'Compensation for crash', idempotencyKey: 'e2e-adjust-0001' };
     await p('/wallet/adjustments', adj, 201);
@@ -173,6 +185,15 @@ describe('Admin API (e2e): login → RBAC → player source → suspend → audi
     expect((await g('/tournaments/presets')).body.structures).toHaveLength(3);
     const t = (await p('/tournaments', { name: 'Admin Cup', buyIn: 100, startingStack: 5000, structure: 'TURBO', startsAt: Date.now() + 3_600_000, minPlayers: 2, maxPlayers: 18 }, 201)).body;
     expect(t.createdByAdmin).toBe(true);
+    // Announced to every active player: inbox entry that opens the tournament.
+    expect(t.notified).toBeGreaterThan(0);
+    const fan = (await http().post('/v1/auth/guest').send({}).expect(201)).body as AuthResponse;
+    const t2 = (await p('/tournaments', { name: 'Fan Cup', buyIn: 0, startingStack: 5000, structure: 'TURBO', startsAt: Date.now() + 7_200_000, minPlayers: 2, maxPlayers: 18, announcement: 'Free Sunday cup, join us!' }, 201)).body;
+    await new Promise((r) => setTimeout(r, 50));
+    const inbox = (await http().get('/v1/notifications').set(bearer(fan.accessToken)).expect(200)).body as { items: { type: string; title: string; body: string; data: Record<string, string> }[] };
+    expect(inbox.items.find((n) => n.data.tournamentId === t2.tournamentId)).toMatchObject({ type: 'TOURNAMENT_ANNOUNCED', title: 'New tournament: Fan Cup', body: 'Free Sunday cup, join us!' });
+    const quiet = (await p('/tournaments', { name: 'Quiet Cup', buyIn: 0, startingStack: 5000, structure: 'TURBO', startsAt: Date.now() + 7_200_000, minPlayers: 2, maxPlayers: 18, notifyPlayers: false }, 201)).body;
+    expect(quiet.notified).toBe(0);
     expect((await g(`/tournaments/${t.tournamentId}`)).body.blindLevels.length).toBeGreaterThan(0);
     expect((await p(`/tournaments/${t.tournamentId}/cancel`, { reason: 'Scheduling error' })).body.status).toBe('CANCELLED');
     await p(`/tournaments/${t.tournamentId}/cancel`, { reason: 'Scheduling error' }, 409);

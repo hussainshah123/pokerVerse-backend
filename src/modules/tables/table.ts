@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type TableDesign,
   ServerEvents,
   type ActionType,
   type GameActionPayload,
@@ -40,6 +41,8 @@ export interface TableConfig {
   turnSeconds?: number;
   /** Admin table template this table was opened from. */
   templateId?: string;
+  /** Admin-chosen look, sent to clients. */
+  design?: TableDesign;
 }
 
 /** Extra public fields for a seated human (cosmetics, level, VIP). */
@@ -395,6 +398,7 @@ export class Table {
       spectators: this.spectators.size,
       ...(this.config.kind === 'PRIVATE' && this.config.ownerId ? { hostUserId: this.config.ownerId, waitingForHost: !!this.config.waitForHost } : {}),
       ...(this.config.pin ? { requiresPin: true } : {}),
+      ...(this.config.design ? { design: this.config.design } : {}),
     };
   }
 
@@ -449,6 +453,7 @@ export class Table {
       minRaiseTo: live ? h.minRaiseTo : this.config.bigBlind,
       players,
       ...(this.config.kind === 'PRIVATE' && this.config.ownerId ? { hostUserId: this.config.ownerId, waitingForHost: !!this.config.waitForHost } : {}),
+      ...(this.config.design ? { design: this.config.design } : {}),
     };
   }
 

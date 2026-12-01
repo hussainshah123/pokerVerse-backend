@@ -187,6 +187,8 @@ export interface TableSummaryRef {
   waitingForHost?: boolean;
   /** Host only. */
   roomCode?: string;
+  /** Admin-chosen look: TableDesign from game.contracts. */
+  design?: { preset?: string; shape?: string; feltColor?: string; railColor?: string; trim?: string };
 }
 
 export interface TableDetailsResponse {

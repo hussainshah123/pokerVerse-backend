@@ -18,6 +18,8 @@ import { TableTemplatesService, type TableTemplate } from '../tables/table-templ
 import { TablesService } from '../tables/tables.service.js';
 import { STRUCTURES } from '../tournaments/tournament.config.js';
 import { TournamentsService, type Tournament } from '../tournaments/tournaments.service.js';
+import { NotificationBus } from '../realtime/notification-bus.js';
+import { UsersRepository } from '../users/users.repository.js';
 import { AdminAuditService } from './core/admin-audit.service.js';
 import { auditActor, type AdminPrincipal } from './core/admin-auth.guard.js';
 import { paginate } from './core/pagination.js';
@@ -29,6 +31,8 @@ export class AdminGamesService {
     private readonly templates: TableTemplatesService,
     private readonly tournaments: TournamentsService,
     private readonly audit: AdminAuditService,
+    private readonly users: UsersRepository,
+    private readonly bus: NotificationBus,
   ) {}
 
   // ---------------------------------------------------------- live tables --
@@ -227,8 +231,34 @@ export class AdminGamesService {
       reEntry: input.reEntry ?? false,
       registrationOpensMinutes: input.registrationOpensMinutes ?? 60,
     });
-    this.audit.record(auditActor(admin), { action: 'TOURNAMENT_CREATE', targetType: 'TOURNAMENT', targetId: t.id, after: { ...input } as Record<string, unknown> });
-    return this.tournamentItem(t);
+    const notified = input.notifyPlayers === false ? 0 : this.announceTournament(t, input.announcement);
+    this.audit.record(auditActor(admin), { action: 'TOURNAMENT_CREATE', targetType: 'TOURNAMENT', targetId: t.id, after: { ...input, notified } as Record<string, unknown> });
+    return { ...this.tournamentItem(t), notified };
+  }
+
+  /**
+   * "New tournament" to every active player: inbox + push (TOURNAMENTS is
+   * pushed even to players who are online, and respects their mute/quiet
+   * hours). Tapping it opens the tournament in the app.
+   */
+  private announceTournament(t: Tournament, custom?: string): number {
+    const when = t.startsAt ? new Date(t.startsAt).toUTCString().replace(/:\d\d GMT$/, ' UTC') : 'soon';
+    const prize = this.tournaments.prizePool(t);
+    const body =
+      custom ??
+      `${t.buyIn > 0 ? `Buy-in ${t.buyIn.toLocaleString('en-US')} chips` : 'Free entry'}${prize > 0 ? ` · ${prize.toLocaleString('en-US')} chip prize pool` : ''} · starts ${when}. Register now!`;
+    let sent = 0;
+    for (const u of this.users.activeUsers()) {
+      this.bus.notify(u.id, {
+        type: 'TOURNAMENT_ANNOUNCED',
+        category: 'TOURNAMENTS',
+        title: `New tournament: ${t.name}`,
+        body,
+        data: { screen: 'tournament', tournamentId: t.id, ...(t.startsAt ? { startsAt: String(t.startsAt) } : {}) },
+      });
+      sent++;
+    }
+    return sent;
   }
 
   cancelTournament(admin: AdminPrincipal, id: string, reason: string): AdminTournamentItem {

@@ -1,6 +1,7 @@
 import { Body, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Res, UseGuards } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { z } from 'zod';
+import { TABLE_SHAPES, TABLE_STYLE_PRESETS, TABLE_TRIMS } from '../../contracts/game.contracts.js';
 import { WALLET_TX_TYPES } from '../wallet/wallet.service.js';
 import { AdminCommunityService } from './admin-community.service.js';
 import { AdminEconomyService, MAX_ADJUSTMENT, MAX_GRANT } from './admin-economy.service.js';
@@ -45,6 +46,7 @@ const tablesQuery = z.strictObject({ ...pageQuery, kind: tableKind.optional(), s
 const closeSchema = z.strictObject({ mode: z.enum(['AFTER_HAND', 'NOW']), reason });
 const kickSchema = z.strictObject({ userId: id, reason });
 const chips = z.number().int().positive().max(100_000_000);
+const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Colour must be #RRGGBB');
 const templateFields = {
   name: z.string().trim().min(3).max(40),
   maxSeats: z.union([z.literal(2), z.literal(6), z.literal(9)]),
@@ -55,6 +57,16 @@ const templateFields = {
   turnSeconds: z.number().int().min(5).max(120).nullable().optional(),
   seeded: z.boolean().optional(),
   enabled: z.boolean().optional(),
+  design: z
+    .strictObject({
+      preset: z.enum(TABLE_STYLE_PRESETS).optional(),
+      shape: z.enum(TABLE_SHAPES).optional(),
+      feltColor: hexColor.optional(),
+      railColor: hexColor.optional(),
+      trim: z.enum(TABLE_TRIMS).optional(),
+    })
+    .nullable()
+    .optional(),
   reason: reason.optional(),
 };
 const createTemplateSchema = z.strictObject(templateFields);
@@ -69,6 +81,7 @@ const updateTemplateSchema = z
     turnSeconds: templateFields.turnSeconds,
     seeded: z.boolean().optional(),
     enabled: z.boolean().optional(),
+    design: templateFields.design,
     reason: reason.optional(),
   })
   .refine((v) => Object.keys(v).some((k) => k !== 'reason'), 'Nothing to update');
@@ -122,6 +135,10 @@ const createTournamentSchema = z
     lateRegLevels: z.number().int().min(0).max(10).optional(),
     reEntry: z.boolean().optional(),
     registrationOpensMinutes: z.number().int().min(5).max(1440).optional(),
+    /** Push + inbox to every player (default true). */
+    notifyPlayers: z.boolean().optional(),
+    /** Custom notification text (default: an auto summary). */
+    announcement: z.string().trim().min(3).max(200).optional(),
   })
   .refine((v) => v.minPlayers <= v.maxPlayers, { message: 'minPlayers must be ≤ maxPlayers', path: ['minPlayers'] })
   .refine((v) => v.startsAt >= Date.now() + 5 * 60_000 && v.startsAt <= Date.now() + 30 * 86_400_000, {
