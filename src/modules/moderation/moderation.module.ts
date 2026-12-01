@@ -3,7 +3,10 @@ import { CurrentUser, Public } from '@nestjs/authentication';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { z } from 'zod';
 import { AuthModule } from '../auth/auth.module.js';
-import { AdminKeyGuard } from '../ops/admin-key.guard.js';
+import { AdminCoreModule } from '../admin/core/admin-core.module.js';
+import { AdminController, auditActor, CurrentAdmin, RequirePermission, type AdminPrincipal } from '../admin/core/admin-auth.guard.js';
+import { chatViolations } from '../../common/chat-violations.js';
+import { paginate, pageQuery } from '../admin/core/pagination.js';
 import { RealtimeModule } from '../realtime/realtime.module.js';
 import { SocialModule } from '../social/social.module.js';
 import { UsersModule } from '../users/users.module.js';
@@ -55,10 +58,14 @@ export class MyReportsController {
   }
 }
 
-/** Moderator console API (x-admin-key). The actor label comes from x-moderator (free text, for the audit log). */
-@Public()
-@UseGuards(AdminKeyGuard)
-@Controller('admin/moderation')
+const violationsQuery = z.strictObject({ ...pageQuery, channel: z.enum(['TABLE', 'CLUB', 'DM']).optional(), userId: z.string().max(64).optional() });
+
+/**
+ * Moderator console API (admin RBAC). With the x-admin-key break-glass, the
+ * audit actor is `mod:<x-moderator>` when that header is sent.
+ */
+@AdminController('moderation')
+@RequirePermission('moderation.read')
 export class ModerationAdminController {
   constructor(private readonly moderation: ModerationService) {}
 
@@ -74,14 +81,26 @@ export class ModerationAdminController {
 
   @Post('users/:userId/resolve')
   @HttpCode(200)
-  resolve(@Param('userId', { schema: id }) userId: string, @Body({ schema: resolveSchema }) body: z.infer<typeof resolveSchema>, @Headers('x-moderator') mod?: string) {
-    return this.moderation.resolve(userId, body, actorOf(mod));
+  @RequirePermission('moderation.act')
+  resolve(
+    @CurrentAdmin() admin: AdminPrincipal,
+    @Param('userId', { schema: id }) userId: string,
+    @Body({ schema: resolveSchema }) body: z.infer<typeof resolveSchema>,
+    @Headers('x-moderator') mod?: string,
+  ) {
+    return this.moderation.resolve(userId, body, actorOf(admin, mod));
   }
 
   @Post('users/:userId/unsuspend')
   @HttpCode(200)
-  unsuspend(@Param('userId', { schema: id }) userId: string, @Body({ schema: unsuspendSchema }) body: z.infer<typeof unsuspendSchema>, @Headers('x-moderator') mod?: string) {
-    return this.moderation.unsuspend(userId, body.note, actorOf(mod));
+  @RequirePermission('moderation.act')
+  unsuspend(
+    @CurrentAdmin() admin: AdminPrincipal,
+    @Param('userId', { schema: id }) userId: string,
+    @Body({ schema: unsuspendSchema }) body: z.infer<typeof unsuspendSchema>,
+    @Headers('x-moderator') mod?: string,
+  ) {
+    return this.moderation.unsuspend(userId, body.note, actorOf(admin, mod));
   }
 
   @Get('appeals')
@@ -91,23 +110,40 @@ export class ModerationAdminController {
 
   @Post('appeals/:appealId/decide')
   @HttpCode(200)
-  decide(@Param('appealId', { schema: id }) appealId: string, @Body({ schema: decideSchema }) body: z.infer<typeof decideSchema>, @Headers('x-moderator') mod?: string) {
-    return this.moderation.decideAppeal(appealId, body, actorOf(mod));
+  @RequirePermission('moderation.act')
+  decide(
+    @CurrentAdmin() admin: AdminPrincipal,
+    @Param('appealId', { schema: id }) appealId: string,
+    @Body({ schema: decideSchema }) body: z.infer<typeof decideSchema>,
+    @Headers('x-moderator') mod?: string,
+  ) {
+    return this.moderation.decideAppeal(appealId, body, actorOf(admin, mod));
   }
 
   @Get('audit')
   audit() {
     return { entries: this.moderation.auditLog() };
   }
+
+  /** Messages the chat filter masked (table, club, DM), newest first. */
+  @Get('chat-violations')
+  violations(@Query({ schema: violationsQuery }) q: z.infer<typeof violationsQuery>) {
+    const all = chatViolations.list().filter((v) => (!q.channel || v.channel === q.channel) && (!q.userId || v.userId === q.userId));
+    const page = paginate(all, q.limit, q.cursor, (v) => v.id);
+    return { ...page, items: page.items.map((v) => ({ ...v, username: this.moderation.usernameOf(v.userId) })) };
+  }
 }
 
-function actorOf(header?: string): string {
+/** Admin email; for the break-glass key, `mod:<x-moderator>` (legacy console label) when given. */
+function actorOf(admin: AdminPrincipal, header?: string) {
+  const actor = auditActor(admin);
+  if (!admin.breakGlass) return actor;
   const clean = (header ?? '').replace(/[^\w .@-]/g, '').slice(0, 40).trim();
-  return clean ? `mod:${clean}` : 'mod:admin';
+  return { ...actor, email: clean ? `mod:${clean}` : actor.email };
 }
 
 @Module({
-  imports: [UsersModule, SocialModule, AuthModule, RealtimeModule],
+  imports: [UsersModule, SocialModule, AuthModule, RealtimeModule, AdminCoreModule],
   controllers: [AppealsController, MyReportsController, ModerationAdminController],
   providers: [ModerationService],
   exports: [ModerationService],

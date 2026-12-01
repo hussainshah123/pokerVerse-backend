@@ -1,4 +1,5 @@
 import { HttpStatus, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { chatViolations } from '../../common/chat-violations.js';
 import { randomUUID } from 'node:crypto';
 import type { Subscription } from 'rxjs';
 import { z } from 'zod';
@@ -97,6 +98,7 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     const to = this.directory.require(target, sender.id);
     this.assertCanMessage(sender.id, to.id);
     const text = moderateText(rawText, DM_MAX_LENGTH);
+    chatViolations.note('DM', sender.id, to.id, rawText, text, this.now());
     if (!text) throw accountError(HttpStatus.BAD_REQUEST, 'NOT_ALLOWED', 'Message is empty');
     if (!this.limiter.allow(sender.id, this.now())) throw accountError(HttpStatus.TOO_MANY_REQUESTS, 'RATE_LIMITED', 'You are sending messages too fast');
 

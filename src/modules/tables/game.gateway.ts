@@ -1,4 +1,5 @@
 import { Logger, Optional } from '@nestjs/common';
+import { chatViolations } from '../../common/chat-violations.js';
 import { isMaintenanceActive } from '../app-config/app-config.service.js';
 import { PrivacyService } from '../social/privacy.service.js';
 import { WsAuthenticator } from '@nestjs/authentication';
@@ -255,7 +256,9 @@ export class GameGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     if (!this.chatLimiter.allow(user.id)) return { ok: false, error: 'RATE_LIMITED' };
     const privacy = this.privacy;
     // Blocked pairs never see each other's table chat.
-    table.chat(user.id, user.username, p.data.messageId, moderateChat(p.data.text), privacy ? (r) => !privacy.isBlocked(user.id, r) : undefined);
+    const clean = moderateChat(p.data.text);
+    chatViolations.note('TABLE', user.id, table.id, p.data.text, clean);
+    table.chat(user.id, user.username, p.data.messageId, clean, privacy ? (r) => !privacy.isBlocked(user.id, r) : undefined);
     return { ok: true };
   }
 

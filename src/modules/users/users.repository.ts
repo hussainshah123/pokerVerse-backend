@@ -95,6 +95,25 @@ export class UsersRepository {
     for (const row of this.byId.values()) if (row.status === 'ACTIVE') yield this.public(row);
   }
 
+  /** Every account whatever its status, deleted ones included (admin lists, aggregates). */
+  *allUsers(): Generator<User> {
+    for (const row of this.byId.values()) yield this.public(row);
+  }
+
+  count(): number {
+    return this.byId.size;
+  }
+
+  /** Account by id whatever its status (admin). */
+  findAnyIncludingDeleted(id: string): User | null {
+    const row = this.byId.get(id);
+    return row ? this.public(row) : null;
+  }
+
+  hasPassword(id: string): boolean {
+    return !!this.byId.get(id)?.passwordHash;
+  }
+
   usernameTaken(username: string): boolean {
     return this.byUsername.has(username.trim().toLowerCase());
   }

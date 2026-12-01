@@ -1,4 +1,5 @@
 import { HttpStatus, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { chatViolations } from '../../common/chat-violations.js';
 import { randomUUID } from 'node:crypto';
 import type { Subscription } from 'rxjs';
 import {
@@ -101,6 +102,7 @@ export class ClubChatService implements OnModuleInit, OnModuleDestroy {
     const until = this.mutedUntil(ch, user.id);
     if (until) throw accountError(HttpStatus.FORBIDDEN, 'MUTED', 'You are muted in this club', { mutedUntil: until });
     const text = moderateText(rawText, CLUB_CHAT_MAX_LENGTH);
+    chatViolations.note('CLUB', user.id, clubId, rawText, text, this.now());
     if (!text) throw accountError(HttpStatus.BAD_REQUEST, 'NOT_ALLOWED', 'Message is empty');
     if (!this.limiter.allow(user.id, this.now())) throw accountError(HttpStatus.TOO_MANY_REQUESTS, 'RATE_LIMITED', 'You are sending messages too fast');
     const m = this.append(ch, { kind: 'TEXT', fromId: user.id, text, system: null, clientMessageId });

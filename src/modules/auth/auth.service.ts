@@ -5,6 +5,7 @@ import type { OAuthProvider } from '../../contracts/accounts.contracts.js';
 import type { AuthResponse, MeResponse } from '../../contracts/game.contracts.js';
 import { usernameProblem } from '../users/username-policy.js';
 import { SuspensionsService } from '../users/suspensions.service.js';
+import { UNKNOWN_SOURCE, UserActivityService, type ClientSource } from '../users/user-activity.service.js';
 import { UsersRepository, type User } from '../users/users.repository.js';
 import { WalletService } from '../wallet/wallet.service.js';
 import { UserNotifier } from '../realtime/user-notifier.service.js';
@@ -27,25 +28,28 @@ export class AuthService {
     private readonly oauth: OAuthService,
     private readonly notifier: UserNotifier,
     private readonly suspensions: SuspensionsService,
+    private readonly activity: UserActivityService,
   ) {}
 
-  async register(email: string, username: string, password: string, device = 'Unknown device'): Promise<AuthResponse> {
+  async register(email: string, username: string, password: string, device = 'Unknown device', src: ClientSource = UNKNOWN_SOURCE): Promise<AuthResponse> {
     assertUsernameAllowed(username);
     const passwordHash = await this.passwordHasher.hash(password);
     const user = this.users.create({ email, username, passwordHash, isGuest: false });
+    this.activity.recordSignup(user.id, 'EMAIL', src);
     this.grantWelcome(user.id);
     return this.issue(user, 'password', device);
   }
 
-  async guest(username?: string, device = 'Unknown device'): Promise<AuthResponse> {
+  async guest(username?: string, device = 'Unknown device', src: ClientSource = UNKNOWN_SOURCE): Promise<AuthResponse> {
     let name = username?.trim();
     if (!name || usernameProblem(name) || this.users.usernameTaken(name)) name = this.freeUsername('Player');
     const user = this.users.create({ email: null, username: name, passwordHash: null, isGuest: true });
+    this.activity.recordSignup(user.id, 'GUEST', src);
     this.grantWelcome(user.id);
     return this.issue(user, 'guest', device);
   }
 
-  async login(email: string, password: string, device = 'Unknown device'): Promise<AuthResponse> {
+  async login(email: string, password: string, device = 'Unknown device', src: ClientSource = UNKNOWN_SOURCE): Promise<AuthResponse> {
     await this.rejectIfSuspended(this.users.idByEmail(email), async (id) => {
       const hash = this.users.passwordHashOf(id);
       return !!hash && (await this.passwordHasher.verify(password, hash));
@@ -57,6 +61,7 @@ export class AuthService {
     if (this.passwordHasher.needsRehash(found.passwordHash)) {
       this.users.updatePasswordHash(found.user.id, await this.passwordHasher.hash(password));
     }
+    this.activity.recordLogin(found.user.id, 'EMAIL', src);
     return this.issue(found.user, 'password', device);
   }
 
@@ -70,8 +75,10 @@ export class AuthService {
     token: string,
     opts: { nonce?: string; givenName?: string },
     device = 'Unknown device',
+    src: ClientSource = UNKNOWN_SOURCE,
   ): Promise<AuthResponse> {
     const id = await this.oauth.verify(provider, token, opts.nonce);
+    const method = provider === 'google' ? 'GOOGLE' : 'APPLE';
     // The provider already proved the identity: a suspended account gets its notice, not a new account.
     await this.rejectIfSuspended(this.users.idByIdentity(provider, id.subject) ?? (id.email ? this.users.idByEmail(id.email) : null), async () => true);
     let user = this.users.findByIdentity(provider, id.subject);
@@ -79,14 +86,17 @@ export class AuthService {
       user = this.users.findByEmail(id.email);
       if (user) {
         this.users.linkIdentity(user.id, provider, id.subject);
+        this.activity.recordLink(user.id, method);
         // The provider just proved control of the address.
         user = this.users.markEmailVerified(user.id, id.email) ?? user;
       }
     }
+    if (user) this.activity.recordLogin(user.id, method, src);
     if (!user) {
       const base = sanitizeBase(opts.givenName ?? id.name ?? id.email?.split('@')[0] ?? '');
       user = this.users.create({ email: id.email, emailVerified: !!id.email, username: this.freeUsername(base), passwordHash: null, isGuest: false });
       this.users.linkIdentity(user.id, provider, id.subject);
+      this.activity.recordSignup(user.id, method, src);
       this.grantWelcome(user.id);
     }
     return this.issue(user, provider, device);
@@ -106,6 +116,7 @@ export class AuthService {
       // One identity per provider per account: replace a previous one.
       this.users.unlinkIdentity(user.id, provider);
       this.users.linkIdentity(user.id, provider, id.subject);
+      this.activity.recordLink(user.id, provider === 'google' ? 'GOOGLE' : 'APPLE');
     }
     let updated = user.isGuest ? (this.users.convertGuest(user.id, id.email) ?? user) : user;
     if (id.email && updated.email === id.email && !updated.emailVerified) updated = this.users.markEmailVerified(user.id, id.email) ?? updated;
@@ -131,7 +142,9 @@ export class AuthService {
       throw new ConflictException({ statusCode: 409, error: 'Conflict', message: 'Email is already registered', code: 'EMAIL_TAKEN' });
     }
     const hash = await this.passwordHasher.hash(password);
-    return this.users.linkEmail(user.id, email, hash);
+    const linked = this.users.linkEmail(user.id, email, hash);
+    this.activity.recordLink(user.id, 'EMAIL');
+    return linked;
   }
 
   /**
@@ -145,8 +158,10 @@ export class AuthService {
     if (await proves(id)) this.suspensions.assertNotSuspended(id);
   }
 
-  async refresh(refreshToken: string) {
+  async refresh(refreshToken: string, src: ClientSource = UNKNOWN_SOURCE) {
     const pair = await this.tokens.refresh(refreshToken);
+    const sub = subjectOf(pair.accessToken);
+    if (sub) this.activity.recordLogin(sub, 'REFRESH', src);
     return {
       accessToken: pair.accessToken,
       refreshToken: pair.refreshToken,
@@ -220,4 +235,14 @@ export function assertUsernameAllowed(username: string): void {
 function sanitizeBase(raw: string): string {
   const clean = raw.replace(/[^A-Za-z0-9_]/g, '').slice(0, 18);
   return clean.length >= 3 && !usernameProblem(clean) ? clean : 'Player';
+}
+
+/** `sub` of a token this service just signed (no verification needed: it never left the process). */
+function subjectOf(jwt: string): string | null {
+  try {
+    const payload = JSON.parse(Buffer.from(jwt.split('.')[1] ?? '', 'base64url').toString('utf8')) as { sub?: unknown };
+    return typeof payload.sub === 'string' ? payload.sub : null;
+  } catch {
+    return null;
+  }
 }

@@ -8,6 +8,7 @@ import { AllowDuringMaintenance } from '../app-config/maintenance.guard.js';
 import type { User } from '../users/users.repository.js';
 import { AuthService } from './auth.service.js';
 import { PasswordResetCodesService } from './password-reset.service.js';
+import { clientSource } from '../users/user-activity.service.js';
 import { deviceLabel, SessionsService } from './sessions.service.js';
 
 const username = z
@@ -47,26 +48,26 @@ export class AuthController {
   ) {}
 
   @Post('register')
-  register(@Body({ schema: registerSchema }) body: z.infer<typeof registerSchema>, @Headers('x-device-name') device?: string) {
-    return this.auth.register(body.email, body.username, body.password, deviceLabel(device));
+  register(@Body({ schema: registerSchema }) body: z.infer<typeof registerSchema>, @Req() req: Req, @Headers('x-device-name') device?: string) {
+    return this.auth.register(body.email, body.username, body.password, deviceLabel(device), clientSource(req.headers));
   }
 
   @Post('guest')
-  guest(@Body({ schema: guestSchema }) body: z.infer<typeof guestSchema>, @Headers('x-device-name') device?: string) {
-    return this.auth.guest(body.username, deviceLabel(device));
+  guest(@Body({ schema: guestSchema }) body: z.infer<typeof guestSchema>, @Req() req: Req, @Headers('x-device-name') device?: string) {
+    return this.auth.guest(body.username, deviceLabel(device), clientSource(req.headers));
   }
 
   @Post('login')
   @HttpCode(200)
-  login(@Body({ schema: loginSchema }) body: z.infer<typeof loginSchema>, @Headers('x-device-name') device?: string) {
-    return this.auth.login(body.email, body.password, deviceLabel(device));
+  login(@Body({ schema: loginSchema }) body: z.infer<typeof loginSchema>, @Req() req: Req, @Headers('x-device-name') device?: string) {
+    return this.auth.login(body.email, body.password, deviceLabel(device), clientSource(req.headers));
   }
 
   @Post('refresh')
   @HttpCode(200)
   @AllowDuringMaintenance()
-  refresh(@Body({ schema: refreshSchema }) body: z.infer<typeof refreshSchema>) {
-    return this.auth.refresh(body.refreshToken);
+  refresh(@Body({ schema: refreshSchema }) body: z.infer<typeof refreshSchema>, @Req() req: Req) {
+    return this.auth.refresh(body.refreshToken, clientSource(req.headers));
   }
 
   @Post('logout')
@@ -94,14 +95,14 @@ export class AuthController {
 
   @Post('oauth/google')
   @HttpCode(200)
-  google(@Body({ schema: googleSchema }) body: z.infer<typeof googleSchema>, @Headers('x-device-name') device?: string) {
-    return this.auth.oauthSignIn('google', body.idToken, { nonce: body.nonce }, deviceLabel(device));
+  google(@Body({ schema: googleSchema }) body: z.infer<typeof googleSchema>, @Req() req: Req, @Headers('x-device-name') device?: string) {
+    return this.auth.oauthSignIn('google', body.idToken, { nonce: body.nonce }, deviceLabel(device), clientSource(req.headers));
   }
 
   @Post('oauth/apple')
   @HttpCode(200)
-  apple(@Body({ schema: appleSchema }) body: z.infer<typeof appleSchema>, @Headers('x-device-name') device?: string) {
-    return this.auth.oauthSignIn('apple', body.identityToken, { nonce: body.nonce, givenName: body.fullName?.givenName }, deviceLabel(device));
+  apple(@Body({ schema: appleSchema }) body: z.infer<typeof appleSchema>, @Req() req: Req, @Headers('x-device-name') device?: string) {
+    return this.auth.oauthSignIn('apple', body.identityToken, { nonce: body.nonce, givenName: body.fullName?.givenName }, deviceLabel(device), clientSource(req.headers));
   }
 }
 

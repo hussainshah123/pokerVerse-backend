@@ -9,6 +9,7 @@ import type {
   SuspensionView,
 } from '../../contracts/moderation.contracts.js';
 import { accountError } from '../../common/account-errors.js';
+import { AdminAuditService, type AuditActor } from '../admin/core/admin-audit.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { NotificationBus } from '../realtime/notification-bus.js';
 import { UserNotifier } from '../realtime/user-notifier.service.js';
@@ -18,7 +19,6 @@ import { UsersRepository, type User } from '../users/users.repository.js';
 
 const DAY = 24 * 3_600_000;
 const SEVERITY: Record<string, number> = { CHEATING: 3, ABUSIVE_CHAT: 2, BAD_NAME: 1, OTHER: 1 };
-const MAX_AUDIT = 5_000;
 
 /**
  * Moderation queue (spec §14.3, §17.3): reports grouped per reported player
@@ -29,7 +29,6 @@ const MAX_AUDIT = 5_000;
 @Injectable()
 export class ModerationService implements OnModuleInit {
   private readonly log = new Logger(ModerationService.name);
-  private readonly audit: AuditEntry[] = [];
   now: () => number = Date.now;
 
   constructor(
@@ -39,6 +38,7 @@ export class ModerationService implements OnModuleInit {
     private readonly auth: AuthService,
     private readonly notifier: UserNotifier,
     private readonly bus: NotificationBus,
+    private readonly audit: AdminAuditService,
   ) {}
 
   onModuleInit(): void {
@@ -97,13 +97,13 @@ export class ModerationService implements OnModuleInit {
       user: { userId: u.id, username: u.username, playerId: u.playerId, status: u.status, createdAt: u.createdAt.getTime(), isGuest: u.isGuest },
       reports: this.reports.list({ targetUserId }),
       suspensions: this.suspensions.history(targetUserId).map((r) => ({ ...this.suspensions.view(r), by: r.by, liftedAt: r.liftedAt, liftReason: r.liftReason })),
-      audit: this.audit.filter((a) => a.targetUserId === targetUserId).slice(-50).reverse(),
+      audit: this.auditLog(50, targetUserId),
     };
   }
 
   // ----------------------------------------------------------- actions ----
 
-  resolve(targetUserId: string, req: ResolveReportsRequest, actor: string): { action: string; reportsResolved: number; suspension: SuspensionView | null } {
+  resolve(targetUserId: string, req: ResolveReportsRequest, actor: AuditActor): { action: string; reportsResolved: number; suspension: SuspensionView | null } {
     const u = this.users.findAnyById(targetUserId);
     if (!u) throw new NotFoundException('Player not found');
     const open = this.reports.list({ targetUserId, status: 'OPEN' });
@@ -128,7 +128,7 @@ export class ModerationService implements OnModuleInit {
         category: req.category,
         reason: req.reason!.trim(),
         durationHours: req.action === 'BAN' ? null : req.durationHours!,
-        by: actor,
+        by: actor.email,
         reportIds: ids,
       });
     }
@@ -156,7 +156,7 @@ export class ModerationService implements OnModuleInit {
     return { action: req.action, reportsResolved: ids.length, suspension: rec ? this.suspensions.view(rec) : null };
   }
 
-  unsuspend(targetUserId: string, note: string, actor: string): { lifted: boolean } {
+  unsuspend(targetUserId: string, note: string, actor: AuditActor): { lifted: boolean } {
     const rec = this.suspensions.lift(targetUserId, note || 'Lifted by a moderator');
     this.record(actor, 'UNSUSPEND', targetUserId, { note });
     return { lifted: !!rec };
@@ -183,7 +183,7 @@ export class ModerationService implements OnModuleInit {
       decidedAt: null,
       response: null,
     };
-    this.record(`user:${rec.userId}`, 'APPEAL_FILED', rec.userId, { appealId: rec.appeal.appealId });
+    this.record({ id: rec.userId, email: `user:${rec.userId}`, role: null }, 'APPEAL_FILED', rec.userId, { appealId: rec.appeal.appealId });
     return this.suspensions.view(rec);
   }
 
@@ -198,7 +198,7 @@ export class ModerationService implements OnModuleInit {
       .sort((a, b) => a.createdAt - b.createdAt);
   }
 
-  decideAppeal(appealId: string, req: DecideAppealRequest, actor: string) {
+  decideAppeal(appealId: string, req: DecideAppealRequest, actor: AuditActor) {
     const rec = this.suspensions.allRecords().find((r) => r.appeal?.appealId === appealId);
     if (!rec?.appeal) throw new NotFoundException('Appeal not found');
     if (rec.appeal.status !== 'PENDING') throw accountError(HttpStatus.CONFLICT, 'APPEAL_EXISTS', 'This appeal was already decided');
@@ -208,6 +208,10 @@ export class ModerationService implements OnModuleInit {
     if (req.decision === 'OVERTURN') this.suspensions.lift(rec.userId, 'Appeal accepted');
     this.record(actor, `APPEAL_${rec.appeal.status}`, rec.userId, { appealId, response: rec.appeal.response });
     return this.suspensions.view(rec);
+  }
+
+  usernameOf(userId: string): string | null {
+    return this.users.findAnyIncludingDeleted(userId)?.username ?? null;
   }
 
   // ----------------------------------------------------- player's view ----
@@ -222,12 +226,19 @@ export class ModerationService implements OnModuleInit {
     }));
   }
 
-  auditLog(limit = 200): AuditEntry[] {
-    return this.audit.slice(-limit).reverse();
+  /** Moderation slice of the central admin audit log, newest first. */
+  auditLog(limit = 200, targetUserId?: string): AuditEntry[] {
+    return this.audit
+      .where((e) => e.after?.moderation === true && (!targetUserId || e.targetId === targetUserId), limit)
+      .map((e) => {
+        const { moderation: _m, ...details } = e.after ?? {};
+        return { id: e.id, at: e.at, actor: e.actor, action: e.action, targetUserId: e.targetId, details };
+      });
   }
 
-  private record(actor: string, action: string, targetUserId: string | null, details: Record<string, unknown>): void {
-    this.audit.push({ id: randomUUID(), at: this.now(), actor, action, targetUserId, details });
-    if (this.audit.length > MAX_AUDIT) this.audit.shift();
+  /** Into the one admin audit log (marked `moderation: true` for the slice above). */
+  private record(actor: AuditActor, action: string, targetUserId: string | null, details: Record<string, unknown>): void {
+    const reason = typeof details.reason === 'string' ? details.reason : typeof details.note === 'string' ? details.note : typeof details.response === 'string' ? details.response : null;
+    this.audit.record(actor, { action, targetType: 'PLAYER', targetId: targetUserId, reason, after: { moderation: true, ...details } });
   }
 }

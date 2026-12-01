@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { AuthenticationRegistry, JwtBearerProvider, type JwtClaims } from '@nestjs/authentication';
+import { UserActivityService } from '../users/user-activity.service.js';
 import { UsersRepository, type User } from '../users/users.repository.js';
 import { SessionsService } from './sessions.service.js';
 
@@ -19,6 +20,7 @@ export class JwtAuth extends JwtBearerProvider<User> {
   constructor(
     private readonly users: UsersRepository,
     private readonly sessions: SessionsService,
+    private readonly activity: UserActivityService,
     registry: AuthenticationRegistry,
   ) {
     super();
@@ -27,6 +29,9 @@ export class JwtAuth extends JwtBearerProvider<User> {
 
   validate({ sub, sid }: JwtClaims) {
     if (this.sessions.isRevoked(sid)) return null;
-    return sub ? this.users.findById(sub) : null;
+    const user = sub ? this.users.findById(sub) : null;
+    // lastSeenAt + active day (throttled to once a minute inside).
+    if (user) this.activity.touch(user.id);
+    return user;
   }
 }
