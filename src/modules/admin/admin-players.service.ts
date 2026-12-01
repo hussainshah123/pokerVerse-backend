@@ -80,7 +80,7 @@ export class AdminPlayersService {
       vip: this.purchases.vipStatus(u.id).active,
       level: u.level,
       balance: this.wallet.getBalance(u.id).balance,
-      country: u.country,
+      country: u.country ?? this.activity.countryOf(u.id),
       online: this.presence.isOnline(u.id),
       createdAt: u.createdAt.getTime(),
       ...this.activity.view(u),
@@ -105,7 +105,8 @@ export class AdminPlayersService {
           (!q.method || p.signupMethod === q.method) &&
           (!q.status || p.status === q.status) &&
           (q.guest === undefined || p.isGuest === q.guest) &&
-          (q.vip === undefined || p.vip === q.vip),
+          (q.vip === undefined || p.vip === q.vip) &&
+          (!q.country || p.country === q.country),
       );
     const sort = q.sort ?? 'createdAt';
     items.sort((a, b) =>

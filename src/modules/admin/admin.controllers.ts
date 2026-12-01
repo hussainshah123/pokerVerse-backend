@@ -33,6 +33,7 @@ const playersQuery = z.strictObject({
   status: z.enum(['ACTIVE', 'SUSPENDED', 'BANNED', 'DELETED']).optional(),
   guest: z.stringbool().optional(),
   vip: z.stringbool().optional(),
+  country: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/).optional(),
   sort: z.enum(['createdAt', 'lastSeenAt', 'balance']).optional(),
 });
 const suspendSchema = z.strictObject({ reason: playerReason, durationHours: z.number().int().min(1).max(90 * 24), category: category.optional() });

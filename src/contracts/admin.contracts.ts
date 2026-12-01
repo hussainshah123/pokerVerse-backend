@@ -348,6 +348,14 @@ export interface PlayerSourceView {
   lastSeenAt: number | null;
   /** UTC days with activity in the last 90 days (count). */
   activeDays90: number;
+  /** ISO 3166-1 alpha-2 where the account signed up (from IP, else device region). */
+  signupCountry: string | null;
+  /** Where the account last played from. */
+  lastCountry: string | null;
+  /** IP = detected from the network address; DEVICE = the phone's region setting. */
+  countrySource: 'IP' | 'DEVICE' | null;
+  /** Distinct countries seen, oldest first (max 10). */
+  countriesSeen: string[];
 }
 
 // ==================================================================== 1 dashboard
@@ -386,6 +394,8 @@ export interface DashboardResponse {
   vip: { active: number };
   economy: { chipsInWallets: number; chipsOnTables: number; chipsInCirculation: number; chipDebt: number; reconciliationMismatches: number };
   signups: { today: PlatformMethodMatrix; last7d: PlatformMethodMatrix; last30d: PlatformMethodMatrix };
+  /** ISO country code → count. `players`: where each account last played from; `online`: playing right now; `signups30d`: where new accounts came from. 'ZZ' = unknown. */
+  countries: { players: Record<string, number>; online: Record<string, number>; signups30d: Record<string, number> };
   queues: { openReports: number; openTickets: number; pendingAppeals: number };
   /** 14 days, oldest first. */
   series: { signups: DailyPoint[]; dau: DailyPoint[]; purchases: DailyPoint[] };
@@ -407,6 +417,7 @@ export interface AdminPlayerListItem extends PlayerSourceView {
   vip: boolean;
   level: number;
   balance: number;
+  /** The profile country if the player set one, else the detected one (IP / device region). */
   country: string | null;
   online: boolean;
   createdAt: number;
@@ -421,6 +432,8 @@ export interface PlayerSearchQuery extends PageQuery {
   /** 'true' | 'false' */
   guest?: boolean;
   vip?: boolean;
+  /** ISO 3166-1 alpha-2 (profile country, else detected country). */
+  country?: string;
   /** Default `createdAt` (newest first). */
   sort?: 'createdAt' | 'lastSeenAt' | 'balance';
 }

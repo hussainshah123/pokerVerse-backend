@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import geoip from 'geoip-country';
+import { isIP } from 'node:net';
 import type { LoginMethod, PlayerSourceView, SignupMethod, SignupPlatform } from '../../contracts/admin.contracts.js';
 import type { User } from './users.repository.js';
 
@@ -10,9 +12,34 @@ const DAY_MS = 86_400_000;
 export interface ClientSource {
   platform: SignupPlatform;
   appVersion: string | null;
+  /** ISO 3166-1 alpha-2 from the request IP (offline GeoLite2 lookup; the IP itself is not stored). */
+  ipCountry?: string | null;
+  /** ISO 3166-1 alpha-2 from the device's region setting (`x-device-region`), a fallback. */
+  deviceRegion?: string | null;
 }
 
-export const UNKNOWN_SOURCE: ClientSource = { platform: 'UNKNOWN', appVersion: null };
+export const UNKNOWN_SOURCE: ClientSource = { platform: 'UNKNOWN', appVersion: null, ipCountry: null, deviceRegion: null };
+
+const COUNTRY = /^[A-Z]{2}$/;
+const geoCache = new Map<string, string | null>();
+
+/** Client IP from the proxy headers Railway / load balancers add (first hop = the client). */
+export function clientIp(headers: Record<string, unknown> | undefined): string | null {
+  const xff = header(headers, 'x-forwarded-for')?.split(',')[0]?.trim() ?? null;
+  const ip = (xff || header(headers, 'x-real-ip') || '').replace(/^::ffff:/, '');
+  return ip && isIP(ip) ? ip : null;
+}
+
+/** Country of an IP (null for private / unknown addresses). Cached, offline. */
+export function countryOfIp(ip: string | null): string | null {
+  if (!ip) return null;
+  if (geoCache.has(ip)) return geoCache.get(ip)!;
+  const c = geoip.lookup(ip)?.country ?? null;
+  const code = c && COUNTRY.test(c) ? c : null;
+  if (geoCache.size > 5_000) geoCache.delete(geoCache.keys().next().value!);
+  geoCache.set(ip, code);
+  return code;
+}
 
 const VERSION = /^\d{1,5}(\.\d{1,5}){0,3}([-+][0-9A-Za-z.-]{1,32})?$/;
 
@@ -28,7 +55,8 @@ export function clientSource(headers: Record<string, unknown> | undefined): Clie
   const platform: SignupPlatform = p === 'android' ? 'ANDROID' : p === 'ios' ? 'IOS' : p === 'web' ? 'WEB' : 'UNKNOWN';
   const v = header(headers, 'x-app-version');
   const appVersion = v && v.length <= 40 && VERSION.test(v) ? v : null;
-  return { platform, appVersion };
+  const r = header(headers, 'x-device-region')?.toUpperCase() ?? null;
+  return { platform, appVersion, ipCountry: countryOfIp(clientIp(headers)), deviceRegion: r && COUNTRY.test(r) ? r : null };
 }
 
 /** UTC day key `YYYY-MM-DD`. */
@@ -48,6 +76,11 @@ interface ActivityRecord {
   lastSeenAt: number | null;
   /** UTC days with activity, last 90 days. */
   days: Set<string>;
+  signupCountry: string | null;
+  lastCountry: string | null;
+  countrySource: 'IP' | 'DEVICE' | null;
+  /** Distinct countries seen (most recent last, max 10) — travel / VPN signal for fraud review. */
+  countries: string[];
 }
 
 /**
@@ -68,6 +101,7 @@ export class UserActivityService {
     rec.signupMethod = method;
     rec.signupPlatform = src.platform;
     rec.signupAppVersion = src.appVersion;
+    rec.signupCountry = src.ipCountry ?? src.deviceRegion ?? null;
     this.recordLogin(userId, method, src, at);
   }
 
@@ -78,6 +112,7 @@ export class UserActivityService {
     if (method !== 'REFRESH' || rec.lastLoginMethod === null) rec.lastLoginMethod = method;
     if (src.platform !== 'UNKNOWN' || rec.lastLoginPlatform === null) rec.lastLoginPlatform = src.platform;
     if (src.appVersion) rec.lastLoginAppVersion = src.appVersion;
+    this.noteCountry(rec, src);
     const day = dayKey(at);
     this.sessionsPerDay.set(day, (this.sessionsPerDay.get(day) ?? 0) + 1);
     if (this.sessionsPerDay.size > ACTIVITY_DAYS_KEPT + 5) this.sessionsPerDay.delete(this.sessionsPerDay.keys().next().value!);
@@ -112,7 +147,26 @@ export class UserActivityService {
       lastLoginAppVersion: rec?.lastLoginAppVersion ?? null,
       lastSeenAt: rec?.lastSeenAt ?? null,
       activeDays90: rec ? [...rec.days].filter((d) => d >= cutoff).length : 0,
+      signupCountry: rec?.signupCountry ?? null,
+      lastCountry: rec?.lastCountry ?? null,
+      countrySource: rec?.countrySource ?? null,
+      countriesSeen: rec ? [...rec.countries] : [],
     };
+  }
+
+  /** Where the account is playing from now (IP first, device region as fallback). */
+  countryOf(userId: string): string | null {
+    const rec = this.records.get(userId);
+    return rec?.lastCountry ?? rec?.signupCountry ?? null;
+  }
+
+  private noteCountry(rec: ActivityRecord, src: ClientSource): void {
+    const code = src.ipCountry ?? src.deviceRegion ?? null;
+    if (!code) return;
+    rec.lastCountry = code;
+    rec.countrySource = src.ipCountry ? 'IP' : 'DEVICE';
+    if (!rec.signupCountry) rec.signupCountry = code;
+    rec.countries = [...rec.countries.filter((c) => c !== code), code].slice(-10);
   }
 
   /** Active UTC days of one account (read-only view). */
@@ -152,6 +206,10 @@ export class UserActivityService {
         lastLoginAppVersion: null,
         lastSeenAt: null,
         days: new Set(),
+        signupCountry: null,
+        lastCountry: null,
+        countrySource: null,
+        countries: [],
       };
       this.records.set(userId, rec);
     }

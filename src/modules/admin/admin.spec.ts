@@ -164,10 +164,10 @@ describe('Admin auth', () => {
 
 describe('Signup / login source tracking', () => {
   it('sanitizes x-platform / x-app-version', () => {
-    expect(clientSource({ 'x-platform': ' Android ', 'x-app-version': '1.2.3' })).toEqual({ platform: 'ANDROID', appVersion: '1.2.3' });
-    expect(clientSource({ 'x-platform': 'ios', 'x-app-version': '1.2.3-beta.1' })).toEqual({ platform: 'IOS', appVersion: '1.2.3-beta.1' });
-    expect(clientSource({ 'x-platform': 'windows', 'x-app-version': '<script>' })).toEqual({ platform: 'UNKNOWN', appVersion: null });
-    expect(clientSource({})).toEqual({ platform: 'UNKNOWN', appVersion: null });
+    expect(clientSource({ 'x-platform': ' Android ', 'x-app-version': '1.2.3' })).toMatchObject({ platform: 'ANDROID', appVersion: '1.2.3' });
+    expect(clientSource({ 'x-platform': 'ios', 'x-app-version': '1.2.3-beta.1' })).toMatchObject({ platform: 'IOS', appVersion: '1.2.3-beta.1' });
+    expect(clientSource({ 'x-platform': 'windows', 'x-app-version': '<script>' })).toMatchObject({ platform: 'UNKNOWN', appVersion: null });
+    expect(clientSource({})).toMatchObject({ platform: 'UNKNOWN', appVersion: null });
   });
 
   it('keeps signupMethod when a guest links email, records linkedMethods and last login', () => {
@@ -230,7 +230,7 @@ describe('Dashboard aggregation', () => {
       wallet,
       { allPurchases: () => [{ userId: a.id, productId: 'chips_small', chips: 5_000, status: 'FULFILLED', purchasedAt: now }], refundLog: [], activeVipCount: () => 1 } as never,
       { all: () => [table], handsPerMinute: () => 4, onHandFinished: () => () => {}, handsOf: () => [] } as never,
-      { onlineCount: () => 2 } as never,
+      { onlineCount: () => 2, isOnline: () => false } as never,
       { list: () => [{}, {}] } as never,
       { openTicketCount: () => 3 } as never,
     );

@@ -107,8 +107,13 @@ export class AdminMetricsService implements OnModuleInit {
     let newToday = 0;
     let new7d = 0;
     let new30d = 0;
+    const countries = { players: {} as Record<string, number>, online: {} as Record<string, number>, signups30d: {} as Record<string, number> };
+    const bump = (m: Record<string, number>, k: string | null) => (m[k ?? 'ZZ'] = (m[k ?? 'ZZ'] ?? 0) + 1);
     for (const u of all) {
       if (u.isGuest) guests++;
+      const where = u.country ?? this.activity.countryOf(u.id);
+      bump(countries.players, where);
+      if (this.presence.isOnline(u.id)) bump(countries.online, where);
       const created = u.createdAt.getTime();
       const src = this.activity.view(u, now);
       if (dayKey(created) === today) {
@@ -121,6 +126,7 @@ export class AdminMetricsService implements OnModuleInit {
       }
       if (now - created < 30 * DAY) {
         new30d++;
+        bump(countries.signups30d, src.signupCountry ?? where);
         signups.last30d[src.signupPlatform][src.signupMethod]++;
       }
     }
@@ -209,6 +215,7 @@ export class AdminMetricsService implements OnModuleInit {
         reconciliationMismatches: this.wallet.reconcile().length,
       },
       signups,
+      countries,
       queues: {
         openReports: this.reports.list({ status: 'OPEN' }).length,
         openTickets: this.support.openTicketCount(),
