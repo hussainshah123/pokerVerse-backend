@@ -11,7 +11,7 @@ export { ADMIN_PERMISSIONS, ADMIN_ROLES, ROLE_PERMISSIONS, type AdminPermission,
 
 const SETS: Record<AdminRole, ReadonlySet<AdminPermission>> = Object.fromEntries(
   ADMIN_ROLES.map((r) => [r, new Set(ROLE_PERMISSIONS[r])]),
-) as Record<AdminRole, ReadonlySet<AdminPermission>>;
+) as unknown as Record<AdminRole, ReadonlySet<AdminPermission>>;
 
 /** Spec §16.1 role matrix (source: ROLE_PERMISSIONS in the admin contract). */
 export function roleHas(role: AdminRole, permission: AdminPermission): boolean {
@@ -26,7 +26,7 @@ export function roleMatrix(): RoleMatrixResponse {
   return {
     roles: [...ADMIN_ROLES],
     permissions: [...ADMIN_PERMISSIONS],
-    matrix: Object.fromEntries(ADMIN_ROLES.map((r) => [r, permissionsOf(r)])) as Record<AdminRole, AdminPermission[]>,
+    matrix: Object.fromEntries(ADMIN_ROLES.map((r) => [r, permissionsOf(r)])) as unknown as Record<AdminRole, AdminPermission[]>,
   };
 }
 
